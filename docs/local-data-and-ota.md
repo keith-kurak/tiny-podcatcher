@@ -107,12 +107,20 @@ starts on 2026-09-26; keys that existed before then are grouped as the baseline.
 | `autoDownloadedEpisodes` | Background auto-download (runtime 1.0.4) | `{ phone: guid[], watch: guid[] }`. Episodes auto-download added, so pruning removes only those |
 | `autoPrunePhone`, `autoPruneWatch` | Background auto-download (runtime 1.0.4) | `'true'`/`'false'`. Absent means on |
 | `autoPruneKeepCount` | Background auto-download (runtime 1.0.4) | Integer 1–10. Absent or invalid means 3 |
+| `subscriptionsShowAutoDownload` | Auto-download indicator (runtime 1.0.4) | `'true'`/`'false'`. Absent means on. Old code ignores it |
 
 ---
 
 ## 6. Change log
 
 Newest first. Add an entry for every change to stored data, including the result of the audit.
+
+### 2026-11-25 — auto-download indicator on the subscriptions tab (`keith/next-native-release`)
+
+Additive. Ships with the 1.0.4 runtime change below.
+
+- New key `subscriptionsShowAutoDownload`. It holds the "Auto-download indicator" choice in
+  the view options menu. No existing key or type changed.
 
 ### 2026-11-08 — background auto-download and pruning (`keith/next-native-release`)
 

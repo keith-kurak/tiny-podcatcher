@@ -237,6 +237,31 @@ export default function SettingsScreen() {
       <ObserveInteractiveMarker />
       <ScrollView contentContainerStyle={styles.content}>
         <ThemedText type="smallBold" themeColor="textSecondary" style={styles.sectionTitle}>
+          PLAYBACK
+        </ThemedText>
+
+        <View style={[styles.row, { backgroundColor: colors.backgroundElement }]}>
+          <View style={styles.rowIcon}>
+            <SymbolView
+              name={{ ios: 'arrow.trianglehead.2.clockwise', android: 'sync' }}
+              size={24}
+              tintColor={colors.text}
+            />
+          </View>
+          <View style={styles.rowText}>
+            <ThemedText style={styles.rowTitle}>Sync latest progress</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              Pick up on your watch where you left off on your phone, and the other way
+              around. An episode that is playing right now is never moved.
+            </ThemedText>
+          </View>
+          <MaterialSwitch value={syncProgress} onValueChange={handleSyncProgressChange} />
+        </View>
+
+        <ThemedText
+          type="smallBold"
+          themeColor="textSecondary"
+          style={[styles.sectionTitle, styles.sectionSpacing]}>
           DOWNLOADS
         </ThemedText>
 
@@ -306,31 +331,6 @@ export default function SettingsScreen() {
             tintColor={colors.text}
             pressedColor={colors.backgroundSelected}
           />
-        </View>
-
-        <ThemedText
-          type="smallBold"
-          themeColor="textSecondary"
-          style={[styles.sectionTitle, styles.sectionSpacing]}>
-          PLAYBACK
-        </ThemedText>
-
-        <View style={[styles.row, { backgroundColor: colors.backgroundElement }]}>
-          <View style={styles.rowIcon}>
-            <SymbolView
-              name={{ ios: 'arrow.trianglehead.2.clockwise', android: 'sync' }}
-              size={24}
-              tintColor={colors.text}
-            />
-          </View>
-          <View style={styles.rowText}>
-            <ThemedText style={styles.rowTitle}>Sync latest progress</ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">
-              Pick up on your watch where you left off on your phone, and the other way
-              around. An episode that is playing right now is never moved.
-            </ThemedText>
-          </View>
-          <MaterialSwitch value={syncProgress} onValueChange={handleSyncProgressChange} />
         </View>
 
         <ThemedText

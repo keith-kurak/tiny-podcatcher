@@ -12,6 +12,7 @@ const WIFI_ONLY_KEY = 'wifiOnlyDownloads';
 const SUBSCRIPTIONS_VIEW_KEY = 'subscriptionsViewMode';
 const SUBSCRIPTIONS_SORT_KEY = 'subscriptionsSortMode';
 const SUBSCRIPTIONS_DATES_KEY = 'subscriptionsShowLatestDates';
+const SUBSCRIPTIONS_AUTO_DOWNLOAD_KEY = 'subscriptionsShowAutoDownload';
 const PHONE_LIMIT_ON_KEY = 'phoneStorageLimitEnabled';
 const PHONE_LIMIT_BYTES_KEY = 'phoneStorageLimitBytes';
 const WATCH_LIMIT_ON_KEY = 'watchStorageLimitEnabled';
@@ -465,6 +466,15 @@ export function getSubscriptionsShowLatestDates(): boolean {
 
 export function setSubscriptionsShowLatestDates(show: boolean): void {
   Storage.setItemSync(SUBSCRIPTIONS_DATES_KEY, String(show));
+}
+
+/** Whether the subscriptions tab marks each podcast that auto-downloads. On by default. */
+export function getSubscriptionsShowAutoDownload(): boolean {
+  return Storage.getItemSync(SUBSCRIPTIONS_AUTO_DOWNLOAD_KEY) !== 'false';
+}
+
+export function setSubscriptionsShowAutoDownload(show: boolean): void {
+  Storage.setItemSync(SUBSCRIPTIONS_AUTO_DOWNLOAD_KEY, String(show));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

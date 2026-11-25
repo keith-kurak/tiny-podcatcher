@@ -3,6 +3,7 @@ import { FloatingActionButton, Host, Icon, useMaterialColors } from '@expo/ui/je
 import { useQueryClient } from '@tanstack/react-query';
 import { ObserveInteractiveMarker } from 'expo-observe';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -30,11 +31,14 @@ import { useSelectionMode } from '@/hooks/use-selection-mode';
 import { formatShortDate } from '@/lib/format';
 import { useFeedMetaQuery } from '@/lib/queries';
 import {
+  getAutoDownloadState,
   getSubscriptions,
+  getSubscriptionsShowAutoDownload,
   getSubscriptionsShowLatestDates,
   getSubscriptionsSortMode,
   getSubscriptionsViewMode,
   removeSubscription,
+  setSubscriptionsShowAutoDownload,
   setSubscriptionsShowLatestDates,
   setSubscriptionsSortMode,
   setSubscriptionsViewMode,
@@ -50,6 +54,10 @@ type ThemeColors = Record<keyof (typeof Colors)['light'], string>;
 const LIST_ROW_HEIGHT = 72;
 const TILE_COLUMNS = 3;
 const TILE_GAP = Spacing.two;
+const AUTO_DOWNLOAD_SYMBOL = {
+  ios: 'arrow.trianglehead.2.clockwise',
+  android: 'autorenew',
+} as const;
 
 export default function SubscriptionsScreen() {
   const router = useRouter();
@@ -59,9 +67,13 @@ export default function SubscriptionsScreen() {
   const { width } = useWindowDimensions();
 
   const [podcasts, setPodcasts] = useState<Podcast[]>([]);
+  // Ids of the podcasts that auto-download to the phone, the watch, or both. Read on
+  // focus with the subscriptions: the setting changes only on the podcast screen.
+  const [autoDownloadIds, setAutoDownloadIds] = useState<ReadonlySet<string>>(new Set());
   const [viewMode, setViewMode] = useState<SubscriptionsViewMode>(getSubscriptionsViewMode);
   const [sortMode, setSortMode] = useState<SubscriptionsSortMode>(getSubscriptionsSortMode);
   const [showLatestDates, setShowLatestDates] = useState(getSubscriptionsShowLatestDates);
+  const [showAutoDownload, setShowAutoDownload] = useState(getSubscriptionsShowAutoDownload);
   const [addingStarters, setAddingStarters] = useState(false);
 
   const queryClient = useQueryClient();
@@ -80,8 +92,8 @@ export default function SubscriptionsScreen() {
   // The list re-renders its items only when `extraData` changes, and the dates arrive
   // after the first render. Without them here, a tile keeps the label it first drew.
   const listExtraData = useMemo(
-    () => [selection.extraData, feedMeta, showLatestDates],
-    [selection.extraData, feedMeta, showLatestDates],
+    () => [selection.extraData, feedMeta, showLatestDates, showAutoDownload, autoDownloadIds],
+    [selection.extraData, feedMeta, showLatestDates, showAutoDownload, autoDownloadIds],
   );
   const [confirmRemove, setConfirmRemove] = useState(false);
 
@@ -97,7 +109,18 @@ export default function SubscriptionsScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      setPodcasts(getSubscriptions());
+      const subscriptions = getSubscriptions();
+      setPodcasts(subscriptions);
+      setAutoDownloadIds(
+        new Set(
+          subscriptions
+            .filter((p) => {
+              const state = getAutoDownloadState(p.id);
+              return state.phone.enabled || state.watch.enabled;
+            })
+            .map((p) => p.id),
+        ),
+      );
       // Adding a podcast or importing an OPML file writes feeds without going through the
       // feed query, so its invalidation never fired for them.
       queryClient.invalidateQueries({ queryKey: ['feedMeta'] });
@@ -117,6 +140,11 @@ export default function SubscriptionsScreen() {
   function handleShowLatestDatesToggle() {
     setShowLatestDates(!showLatestDates);
     setSubscriptionsShowLatestDates(!showLatestDates);
+  }
+
+  function handleShowAutoDownloadToggle() {
+    setShowAutoDownload(!showAutoDownload);
+    setSubscriptionsShowAutoDownload(!showAutoDownload);
   }
 
   /** The newest episode's date, shown on each podcast in either sort order unless turned off. */
@@ -212,6 +240,12 @@ export default function SubscriptionsScreen() {
                 onPress={handleShowLatestDatesToggle}>
                 Latest episode dates
               </Stack.Toolbar.MenuAction>
+              <Stack.Toolbar.MenuAction
+                icon={require('@/assets/icons/sync.xml')}
+                isOn={showAutoDownload}
+                onPress={handleShowAutoDownloadToggle}>
+                Auto-download indicator
+              </Stack.Toolbar.MenuAction>
             </Stack.Toolbar.Menu>
           </Stack.Toolbar.Menu>
         </Stack.Toolbar>
@@ -236,6 +270,7 @@ export default function SubscriptionsScreen() {
             <TileCell
               podcast={item}
               latestLabel={latestLabel(item)}
+              autoDownload={showAutoDownload && autoDownloadIds.has(item.id)}
               size={tileSize}
               placeholderColor={colors.backgroundElement}
               selecting={selection.active}
@@ -253,6 +288,7 @@ export default function SubscriptionsScreen() {
             <ListRow
               podcast={item}
               latestLabel={latestLabel(item)}
+              autoDownload={showAutoDownload && autoDownloadIds.has(item.id)}
               colors={colors}
               selecting={selection.active}
               selected={selection.isSelected(item.id)}
@@ -360,6 +396,7 @@ function EmptyState({
 function TileCell({
   podcast,
   latestLabel,
+  autoDownload,
   size,
   placeholderColor,
   selecting,
@@ -370,6 +407,7 @@ function TileCell({
 }: {
   podcast: Podcast;
   latestLabel?: string;
+  autoDownload: boolean;
   size: number;
   placeholderColor: string;
   selecting: boolean;
@@ -383,7 +421,7 @@ function TileCell({
       onPress={selecting ? onToggle : onPress}
       onLongPress={onStartSelection}
       accessibilityRole="button"
-      accessibilityLabel={podcast.title}
+      accessibilityLabel={autoDownload ? `${podcast.title}, auto-download on` : podcast.title}
       accessibilityState={selecting ? { selected } : undefined}
       style={({ pressed }) => [
         { width: size, height: size, marginBottom: TILE_GAP },
@@ -408,6 +446,7 @@ function TileCell({
         show — so the state is a scrim and a badge over the top rather than the row's
         swap-the-thumbnail treatment.
       */}
+      {autoDownload && <AutoDownloadTag />}
       {latestLabel && <DateTag label={latestLabel} />}
       <TileSelectionOverlay selected={selected} />
     </Pressable>
@@ -417,6 +456,7 @@ function TileCell({
 function ListRow({
   podcast,
   latestLabel,
+  autoDownload,
   colors,
   selecting,
   selected,
@@ -426,6 +466,7 @@ function ListRow({
 }: {
   podcast: Podcast;
   latestLabel?: string;
+  autoDownload: boolean;
   colors: ThemeColors;
   selecting: boolean;
   selected: boolean;
@@ -471,12 +512,42 @@ function ListRow({
           </ThemedText>
         )}
       </View>
-      {latestLabel && (
-        <ThemedText type="small" themeColor="textSecondary" style={styles.rowDate}>
-          {latestLabel}
-        </ThemedText>
+      {(autoDownload || latestLabel) && (
+        <View style={styles.rowTrailing}>
+          {autoDownload && (
+            // The symbol is drawn as a font glyph, which a screen reader cannot name.
+            <View accessible accessibilityLabel="Auto-download on">
+              <SymbolView
+                name={AUTO_DOWNLOAD_SYMBOL}
+                size={16}
+                tintColor={colors.textSecondary}
+              />
+            </View>
+          )}
+          {latestLabel && (
+            <ThemedText type="small" themeColor="textSecondary">
+              {latestLabel}
+            </ThemedText>
+          )}
+        </View>
       )}
     </Pressable>
+  );
+}
+
+/** Marks a podcast that auto-downloads, pinned to a tile's lower-left corner. */
+function AutoDownloadTag() {
+  const material = useMaterialColors();
+  return (
+    <View
+      pointerEvents="none"
+      style={[styles.autoDownloadTag, { backgroundColor: material.secondaryContainer }]}>
+      <SymbolView
+        name={AUTO_DOWNLOAD_SYMBOL}
+        size={14}
+        tintColor={material.onSecondaryContainer}
+      />
+    </View>
   );
 }
 
@@ -561,9 +632,19 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 2,
   },
-  rowDate: {
+  rowTrailing: {
     // Lower right of the row, level with the author line rather than centred.
     alignSelf: 'flex-end',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  autoDownloadTag: {
+    position: 'absolute',
+    left: 6,
+    bottom: 6,
+    padding: 3,
+    borderRadius: 6,
   },
   dateTag: {
     position: 'absolute',

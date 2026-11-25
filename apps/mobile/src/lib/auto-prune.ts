@@ -11,6 +11,7 @@ import {
   unmarkAutoDownloaded,
   type AutoDownloadDestination,
 } from './storage';
+import type { Episode } from './types';
 
 /**
  * The episode loaded in the phone player, if any. Never pruned, even when it is old:
@@ -30,14 +31,22 @@ interface Candidate {
   episodeGuid: string;
 }
 
-/** Publish time of an episode from the cached feed. Unknown dates sort as newest, so they are kept. */
-function publishTime(podcastId: string, episodeGuid: string): number {
-  const pubDate = getCachedEpisodes(podcastId)?.find((e) => e.guid === episodeGuid)?.pubDate;
-  const t = pubDate ? Date.parse(pubDate) : NaN;
+/**
+ * Publish time of an episode, from the cached feed.
+ *
+ * - In the feed, with no usable date: sorts as newest, so it is kept.
+ * - No longer in the feed: sorts as oldest. The cache holds only what the last fetch
+ *   returned, and a feed that keeps its last few episodes (hourly news) drops the old
+ *   ones. An episode that left the feed is older than every episode still in it.
+ */
+function publishTime(episodes: Episode[] | null, episodeGuid: string): number {
+  const episode = episodes?.find((e) => e.guid === episodeGuid);
+  if (!episode) return -Infinity;
+  const t = episode.pubDate ? Date.parse(episode.pubDate) : NaN;
   return Number.isFinite(t) ? t : Infinity;
 }
 
-/** For each podcast, the candidates past the newest `keep`. */
+/** For each podcast, the candidates past the newest `keep`. Candidates must be in list order. */
 function overflow(candidates: Candidate[], keep: number): Candidate[] {
   const byPodcast = new Map<string, Candidate[]>();
   for (const c of candidates) {
@@ -48,9 +57,12 @@ function overflow(candidates: Candidate[], keep: number): Candidate[] {
   const out: Candidate[] = [];
   for (const [podcastId, list] of byPodcast) {
     if (list.length <= keep) continue;
+    const episodes = getCachedEpisodes(podcastId);
     const sorted = list
-      .map((c) => ({ c, t: publishTime(podcastId, c.episodeGuid) }))
-      .sort((a, b) => b.t - a.t)
+      .map((c, index) => ({ c, index, t: publishTime(episodes, c.episodeGuid) }))
+      // Newest first. Equal times are episodes that all left the feed, or all have no
+      // date. The lists are in the order episodes were added, so the later one is newer.
+      .sort((a, b) => (a.t === b.t ? b.index - a.index : b.t > a.t ? 1 : -1))
       .map((x) => x.c);
     out.push(...sorted.slice(keep));
   }

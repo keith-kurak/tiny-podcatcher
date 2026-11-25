@@ -247,6 +247,12 @@ destination has its own on/off switch, both on by default.
   podcast.
 - On the phone, only finished downloads count toward N, and the episode loaded in the
   player is never removed.
+- **An episode that left the feed counts as the oldest.** The phone caches only what the
+  last feed fetch returned, so an episode a feed has dropped has no publish date. Some feeds
+  keep only their last few episodes (hourly news). Such an episode sorts before every
+  episode still in the feed. Among episodes with the same rank, the one added to the list
+  later is the newer one. An episode that is in the feed but has no usable date sorts as the
+  newest, so it is kept.
 
 ### The phone caps what it will queue
 
@@ -1016,6 +1022,17 @@ duplication).
 ## 10. Change log
 
 Newest first. Add an entry whenever sync behavior changes.
+
+### 2026-11-24 — pruning kept old episodes of a feed that drops them
+
+**Contract: no change.** Phone only.
+
+- **Phone, pruning.** An auto-downloaded episode that was no longer in the cached feed had
+  no publish date, and pruning sorted it as the newest. For a feed that keeps only its last
+  few episodes, pruning then removed the episode that had just arrived, from the phone and
+  from the watch list, and kept the old ones. `handledGuid` was already set, so the episode
+  was not added again. Such an episode now sorts as the oldest. See
+  [Auto-download prunes what it added](#auto-download-prunes-what-it-added).
 
 ### 2026-11-08 — background auto-download, pruning, podcast artwork fallback
 
