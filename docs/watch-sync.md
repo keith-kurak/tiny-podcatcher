@@ -943,6 +943,27 @@ scroll position, and the list keeps that position — so on a round screen showi
 three rows the whole change happens off-screen and reads as nothing having happened.
 Reported from the field the day it landed.
 
+### List order — watch only
+
+The episode list has a gear button as its last item. It opens `ListSettingsScreen`, which
+sets the order of the list: `Download order` (the default, the order the phone sent) or
+`Latest episode first` (newest `pubDate` first). `SharedPreferences("episode-list")` via
+`EpisodeListSort`.
+
+- **Nothing crosses the Data Layer.** The phone does not know the choice.
+- **Display only.** The stored list, the order the worker downloads in, and the Up Next
+  queue do not change.
+- **Up Next stays on top, in queue order.** The sort applies to the episodes below it.
+- `pubDate` is the feed's own text. `EpisodeListSort.parsePubDate` reads RFC 822 and
+  ISO 8601 dates. An episode with no usable date goes last. Episodes with the same date keep
+  the order the phone sent.
+
+### Long-press menu
+
+The menu is a `ScalingLazyColumn` in a `Dialog`, not a Wear `Alert`. `Alert` does not
+centre its first and last items. On a round screen the title and the last chip stopped
+against the bezel, cut off, and could not scroll into view.
+
 ### Auto-advance
 
 `Player.STATE_ENDED` in `PlaybackService.playNextFromQueue` starts the next queued episode
@@ -1022,6 +1043,21 @@ duplication).
 ## 10. Change log
 
 Newest first. Add an entry whenever sync behavior changes.
+
+### 2026-11-25 — watch list order, long-press menu no longer cut off
+
+**Contract: no change.** Watch only. Nothing crosses the Data Layer.
+
+- **Watch, list order.** A gear button at the end of the episode list opens the list
+  options. `Latest episode first` sorts the list by `pubDate`. `Download order` is the
+  default and is the order before this change. Up Next stays on top. See
+  [List order](#list-order--watch-only).
+- **Watch, long-press menu.** The title and the last chip were cut off by the round screen.
+  The menu is now an auto-centring list. See [Long-press menu](#long-press-menu).
+
+Verified on the Wear emulator (454 px round): the title and `Cancel` are fully visible, and
+`Latest episode first` put a 12pm episode above a 10am episode of the same day. Not
+exercised: the sort with an Up Next group present, and a feed with non-RFC 822 dates.
 
 ### 2026-11-24 — pruning kept old episodes of a feed that drops them
 

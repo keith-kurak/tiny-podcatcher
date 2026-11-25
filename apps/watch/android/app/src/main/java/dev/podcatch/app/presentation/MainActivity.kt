@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SignalWifiOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -71,6 +72,8 @@ import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.ScalingLazyListState
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.material.Button
+import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Card
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
@@ -78,7 +81,6 @@ import androidx.wear.compose.material.CircularProgressIndicator
 import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.MaterialTheme
-import androidx.wear.compose.material.dialog.Alert
 import androidx.wear.compose.material.dialog.Dialog
 import androidx.wear.compose.material.PositionIndicator
 import androidx.wear.compose.material.Scaffold
@@ -107,6 +109,7 @@ import com.google.android.gms.wearable.Wearable
 import dev.podcatch.app.data.DataLayerContract
 import dev.podcatch.app.data.DownloadRunGuard
 import dev.podcatch.app.data.EpisodeDownloadWorker
+import dev.podcatch.app.data.EpisodeListSort
 import dev.podcatch.app.data.PhoneRequests
 import dev.podcatch.app.data.PlaybackProgressSync
 import dev.podcatch.app.data.WatchEpisode
@@ -151,6 +154,7 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener {
         Thread { ArtworkScaler.shrinkAll(SyncedWatchEpisodes.artworkDir) }.start()
         SyncedSettings.load(this)
         UpNextQueue.load(this)
+        EpisodeListSort.load(this)
         PlaybackState.init(this)
         setContent { PodcatchApp() }
     }
@@ -275,17 +279,30 @@ private fun EpisodeActionsDialog(
     // Visibility is its own flag, not `episode != null`. The caller keeps the episode around
     // after acting on it so the exit animation renders the state the user actually saw.
     Dialog(showDialog = visible, onDismissRequest = onDismiss) {
-        Alert(
-            title = {
+        // A plain list, not `Alert`. `Alert` does not centre its first and last items, so
+        // on a round screen the title and the last chip stopped against the bezel, cut
+        // off, with no way to scroll them into view. The default auto-centring of
+        // `ScalingLazyColumn` lets every item reach the middle of the screen.
+        ScalingLazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colors.background),
+            // Opens on the status line, with the title above it and the first action below.
+            state = rememberScalingLazyListState(initialCenterItemIndex = 1),
+            contentPadding = PaddingValues(horizontal = 8.dp),
+        ) {
+            item {
                 Text(
                     text = episode?.title.orEmpty(),
                     style = MaterialTheme.typography.title3,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
+                    // The screen is narrowest where the title sits.
+                    modifier = Modifier.fillMaxWidth(0.8f),
                 )
-            },
-            message = {
+            }
+            item {
                 Text(
                     text = when {
                         episode?.error == true -> "Download failed"
@@ -294,9 +311,9 @@ private fun EpisodeActionsDialog(
                     },
                     style = MaterialTheme.typography.caption2,
                     textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(bottom = 4.dp),
                 )
-            },
-        ) {
+            }
             if (!isDownloaded) {
                 item {
                     Chip(
@@ -458,7 +475,11 @@ fun PodcatchApp() {
                             onNowPlayingClick = { guid ->
                                 navController.navigate("player/${Uri.encode(guid)}")
                             },
+                            onSettingsClick = { navController.navigate("listSettings") },
                         )
+                    }
+                    composable("listSettings") {
+                        ListSettingsScreen(onBack = { navController.popBackStack() })
                     }
                     composable("player/{guid}") { backStackEntry ->
                         val guid = backStackEntry.arguments?.getString("guid")
@@ -652,6 +673,7 @@ fun EpisodeListScreen(
     isAmbient: Boolean,
     onEpisodeClick: (WatchEpisode) -> Unit,
     onNowPlayingClick: (String) -> Unit,
+    onSettingsClick: () -> Unit,
 ) {
     val episodes by SyncedWatchEpisodes.episodes.collectAsState()
     val progressByGuid by PlaybackState.progress.collectAsState()
@@ -674,7 +696,11 @@ fun EpisodeListScreen(
     // Queued episodes float to the top in QUEUE order, not list order — the queue is a
     // play order, and showing it sorted any other way would misrepresent what plays next.
     val queuedEpisodes = upNextGuids.mapNotNull { guid -> episodes.firstOrNull { it.guid == guid } }
-    val restEpisodes = episodes.filterNot { it.guid in upNextGuids }
+    val sort by EpisodeListSort.sort.collectAsState()
+    // The sort applies below the Up Next group only. Up Next is a play order.
+    val restEpisodes = remember(episodes, upNextGuids, sort) {
+        EpisodeListSort.apply(episodes.filterNot { it.guid in upNextGuids }, sort)
+    }
     val menuQueued = menuEpisode?.let { UpNextQueue.contains(it.guid) } == true
 
     EpisodeActionsDialog(
@@ -766,6 +792,22 @@ fun EpisodeListScreen(
                             menuVisible = true
                         },
                     )
+                }
+                // Last in the list, so it costs no space until someone scrolls for it.
+                item {
+                    Button(
+                        onClick = onSettingsClick,
+                        colors = ButtonDefaults.secondaryButtonColors(),
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .size(ButtonDefaults.SmallButtonSize),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "List options",
+                            modifier = Modifier.size(ButtonDefaults.SmallIconSize),
+                        )
+                    }
                 }
             }
         }
