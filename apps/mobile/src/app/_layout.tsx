@@ -1,8 +1,8 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { ObserveRoot } from 'expo-observe';
+import { Observe, ObserveRoot } from 'expo-observe';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { StyleSheet, useColorScheme } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
@@ -55,6 +55,17 @@ function RootLayout() {
   useAutoUpdate();
   useFeedAutoRefresh(queryClient);
   useWatchEventReporting();
+
+  // Time to first render. `ObserveRoot` also marks it, but from a passive effect, and
+  // React runs the passive effects of children first. The landing screen's
+  // <ObserveInteractiveMarker /> therefore marked the app interactive before the root
+  // marked the first render, and the native side drops a first render that arrives after
+  // that: the metric never reached the dashboard. A layout effect runs before every
+  // passive effect of the same commit, so this call is first. The later call from
+  // `ObserveRoot` is then ignored.
+  useLayoutEffect(() => {
+    Observe.markFirstRender();
+  }, []);
 
   useEffect(() => {
     logAppStarted();

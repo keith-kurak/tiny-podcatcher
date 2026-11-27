@@ -191,8 +191,7 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener {
                         }
                         DataLayerContract.PATH_WATCH_EPISODES -> {
                             Log.d(TAG, "Read existing watch episodes from Data Layer")
-                            // TEMP-SCREENSHOT-PATCH: do not commit
-                            // SyncedWatchEpisodes.update(json)
+                            SyncedWatchEpisodes.update(json)
                             PhoneRequests.resendPendingRemovals(this@MainActivity)
                             WatchDownloadStatusReporter.reportStatus(this@MainActivity)
                             enqueueDownloads()

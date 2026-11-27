@@ -317,7 +317,7 @@ private fun BoxScope.ArtworkBackdrop(episode: WatchEpisode) {
 }
 
 private const val BACKDROP_ALPHA = 0.25f
-private val BACKDROP_BLUR = 8.dp
+private val BACKDROP_BLUR = 4.dp
 
 @OptIn(ExperimentalHorologistApi::class)
 @Composable
