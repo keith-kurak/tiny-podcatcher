@@ -49,6 +49,9 @@ import watchApiVersionJson from "./watch-api-version.json";
  *
  * 1.1.0 (2026-11-08) adds the optional `podcastArtworkUrl` field to each episode in the
  * WATCH_EPISODES payload. See the change log in docs/watch-sync.md.
+ *
+ * 1.2.0 (2026-11-25) adds the WATCH_EVENTS data item, watch -> phone. An older phone
+ * ignores it. An older watch does not send it.
  */
 export const WATCH_API_VERSION: string = watchApiVersionJson.watchApiVersion;
 
@@ -78,6 +81,18 @@ export const DataPaths = {
    * positions are gone before anyone merges them.
    */
   PLAYBACK_PROGRESS_WATCH: "/podcatch/playback-progress/watch",
+  /**
+   * Things that happened on the watch, watch -> phone, for the phone to report as
+   * telemetry. Payload: `{ items: WatchEvent[] }`, the most recent 50 events, where a
+   * WatchEvent is `{ id: string, name: string, at: number, attributes: object }`.
+   *
+   * `id` is unique per event. The phone reports each id once. `at` is epoch
+   * milliseconds on the watch. `attributes` holds strings, numbers and booleans.
+   *
+   * The phone must accept a `name` it does not know: a newer watch adds names without a
+   * phone release. Added in 1.2.0. An older phone ignores the path.
+   */
+  WATCH_EVENTS: "/podcatch/watch-events",
 } as const;
 
 /** MessageClient paths (fire-and-forget RPC — transient). */

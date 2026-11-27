@@ -58,11 +58,12 @@ A change to one without the others breaks sync **silently** — no compile error
 
 | Path | Payload | Direction |
 |---|---|---|
-| `/podcatch/subscriptions` | `{ items, updatedAt }` | phone → watch |
+| `/podcatch/subscriptions` | `{ items, updatedAt }`; `items` is `[{ id, title }]` in the phone's Manual order | phone → watch |
 | `/podcatch/watch-episodes` | `{ items, updatedAt }` | phone → watch |
 | `/podcatch/settings` | `{ items, updatedAt }` | phone → watch |
 | `/podcatch/playback-progress/phone` | `{ items, updatedAt }` | phone → watch |
 | `/podcatch/playback-progress/watch` | `{ items, updatedAt }` | **watch → phone** |
+| `/podcatch/watch-events` | `{ items, updatedAt }` | **watch → phone** (API 1.2.0) |
 
 `items` is a JSON **string** under the DataMap key `items`. `updatedAt` is a long under `updatedAt`.
 
@@ -334,7 +335,7 @@ indefinitely. They are small, and the alternative is resurrecting episodes the u
 
 | State | Where | Persisted? |
 |---|---|---|
-| Subscription list | `SyncedSubscriptions` | **No** — memory only |
+| Subscription list (order of podcast ids) | `SharedPreferences("subscriptions")` via `SyncedSubscriptions` | Yes |
 | Watch episode list | `SharedPreferences("watch-episodes")` via `SyncedWatchEpisodes` | Yes |
 | Pending removals | same, under `removedGuids` | Yes |
 | Download progress | same | Yes, throttled to every 5% |
@@ -370,8 +371,8 @@ Distinguishes "the watch has nothing queued" from "this process has no idea what
 Both look like an empty `episodes` list but mean very different things. `EpisodeDownloadWorker`
 uses it to decide between `Result.success()` and `Result.failure()`.
 
-`SyncedSubscriptions` is still memory-only. It feeds a browse UI rather than the download
-pipeline, so losing it is cosmetic.
+`SyncedSubscriptions` is persisted. It holds the phone's subscription order for the
+`Manual (from phone)` list sort, and has no part in the download pipeline.
 
 ---
 
@@ -946,11 +947,25 @@ Reported from the field the day it landed.
 ### List order — watch only
 
 The episode list has a gear button as its last item. It opens `ListSettingsScreen`, which
-sets the order of the list: `Download order` (the default, the order the phone sent) or
-`Latest episode first` (newest `pubDate` first). `SharedPreferences("episode-list")` via
-`EpisodeListSort`.
+sets the order of the list. `SharedPreferences("episode-list")` via `EpisodeListSort`.
 
-- **Nothing crosses the Data Layer.** The phone does not know the choice.
+| Option | Order |
+|---|---|
+| `Download order` (default) | The order the phone sent |
+| `Latest episode first` | Newest `pubDate` first |
+| `Manual (from phone)` | Grouped by podcast, in the order of the phone's Subscriptions tab |
+
+- **The choice does not cross the Data Layer.** The phone does not know it.
+- **`Manual (from phone)` reads `/podcatch/subscriptions`.** The phone publishes
+  `[{ id, title }]` in its stored subscription order (`publishSubscriptionOrder`): at
+  launch, when the Subscriptions tab gets focus, and after a reorder or an unsubscribe on
+  that tab. An unchanged list is not sent again. The watch ranks each episode by the
+  position of its `podcastId`. Episodes of one podcast keep the order the phone sent. A
+  podcast that is not in the list goes last.
+- **A phone that sends no order** (a build before this one) leaves the list empty. The
+  option then gives the download order. No error, and no version check.
+- The phone's own sort choice ("Manual" or "Latest episode") is not sent. The watch always
+  gets the stored order, which is the Manual order.
 - **Display only.** The stored list, the order the worker downloads in, and the Up Next
   queue do not change.
 - **Up Next stays on top, in queue order.** The sort applies to the episodes below it.
@@ -973,6 +988,45 @@ next" until it becomes "now playing".
 It **skips** a queued episode with no `localPath` rather than stopping at it, and leaves it
 queued. A finished episode restarts from zero and a part-listened one resumes, the same
 rule the player screen already used.
+
+### Watch events — telemetry through the phone
+
+The watch has no telemetry SDK. `WatchEventLog` keeps the 50 most recent events in
+`SharedPreferences("watch-events")` and publishes the whole log on `/podcatch/watch-events`
+each time it records one. The phone reports each event once to Expo Observe as
+`watch.<name>` (`lib/watch-events.ts`, `logWatchEvent` in `lib/observe.ts`).
+
+Payload: `items` is a JSON array of `{ id, name, at, attributes }`.
+
+- `id` is `<installId>:<sequence>`. The phone stores the ids it has reported in
+  `watchEventsSeen` (the last 200). The install id keeps a reinstalled watch, whose
+  sequence starts again, from being read as already seen.
+- `at` is epoch milliseconds on the watch. The phone adds `occurredAt` and `delaySeconds`,
+  because an event can arrive long after it happened.
+- `attributes` holds strings, numbers and booleans. **No personal data**: counts, reasons
+  and episode guids only. Never a title, a node name, or a URL.
+
+| Name | Recorded when | Attributes |
+|---|---|---|
+| `app.opened` | `MainActivity.onCreate` | `episodes` |
+| `download.run_crashed` | `DownloadRunGuard.beginRun` finds that the last run ended in a reboot. Once per crash | `consecutive`, `breakerTripped` |
+| `download.breaker_reset` | A user action clears a crash count above zero | `consecutive`, `wasTripped` |
+| `download.failed` | The worker marks an episode as failed | `episodeGuid`, `reason` (`network` or an exception class), `attempts` (network only) |
+| `download.out_of_space` | The out-of-space flag goes from off to on | — |
+| `list.sort_changed` | The list order is changed on the watch | `sort` |
+
+Rules that keep the two sides independent:
+
+- **The phone accepts a name it does not know.** It reports it with the name as the display
+  name. To add an event, add a constant and a `record` call on the watch. A phone release is
+  needed only for a better display name.
+- **The phone validates every field** and drops a bad entry. Native code passes the JSON
+  through without parsing it.
+- A DataItem, not a message: the events that matter most (a crash loop) happen while the
+  phone is not connected. The phone asks for the replicated item after it subscribes
+  (`requestWatchEvents`), as it does for playback progress.
+- `record` uses `commit` and never throws. The device can go down right after the events
+  this log exists for.
 
 ---
 
@@ -1043,6 +1097,44 @@ duplication).
 ## 10. Change log
 
 Newest first. Add an entry whenever sync behavior changes.
+
+### 2026-11-25 — `Manual (from phone)` list sort, watch connection banner
+
+- **New watch sort option `Manual (from phone)`.** See [List order](#list-order--watch-only).
+  The phone now publishes `/podcatch/subscriptions`. The path and `syncSubscriptions` were
+  in the contract from the start, but no phone code called it. Each item now has `id` as
+  well as `title`. Additive: an older watch reads `title` only, and an older phone sends
+  nothing, which the watch treats as "no order". Phone side is JS only. Covered by the
+  1.2.0 bump below, which has not shipped.
+- `SyncedSubscriptions` is now persisted, and keeps the order of podcast ids.
+- **Phone: the "No watch connected" banner did not update.** The Watch tab checked
+  `getConnectedNodes` one time, at mount, and a tab screen stays mounted. It now checks on
+  focus, on return to the foreground, and every 3 s while the tab is in view. Phone only,
+  JS only.
+- Verified on the phone and Wear emulators: the watch stored the phone's order, the option
+  put the episodes of the podcast that is first on the phone above the others, and a
+  reorder on the phone changed the watch list with no action on the watch. The banner: with
+  the node query made to return no nodes, it changed to "No watch connected" and back
+  with no user action. Not verified: a real disconnect, which the emulator pairing did
+  not allow.
+
+### 2026-11-25 — watch events reported through the phone
+
+**Contract: MINOR, 1.1.0 → 1.2.0.** One new DataItem, `/podcatch/watch-events`, watch →
+phone, mirrored into all three contract files. A 1.1.0 phone ignores the path. A 1.1.0
+watch does not send it, and the phone then reports nothing. Either side can ship first.
+
+- **Watch.** New `WatchEventLog`, with events for a download run that ended in a reboot,
+  a breaker reset, a failed download, out of space, app open, and a sort change.
+- **Phone, native.** `WearDataLayerModule` has a new event `onWatchEvents` and a new
+  function `requestWatchEvents`. This needs a store build of the phone. JS that runs on an
+  older binary skips the request and receives no events.
+- **Phone, JS.** `useWatchEventReporting` in the root layout reports each new event to
+  Expo Observe. See [Watch events](#watch-events--telemetry-through-the-phone).
+
+Verified: both apps compile, and `reportWatchEvents` was run on the phone emulator with a
+sample payload. **Not exercised:** an event sent by a real watch build to a real phone
+build over the Data Layer, and the crash and out-of-space events on a device.
 
 ### 2026-11-25 — watch list order, long-press menu no longer cut off
 

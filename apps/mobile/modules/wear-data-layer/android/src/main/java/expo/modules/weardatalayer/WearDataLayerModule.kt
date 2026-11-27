@@ -24,7 +24,12 @@ class WearDataLayerModule :
     override fun definition() = ModuleDefinition {
         Name("WearDataLayerModule")
 
-        Events("onWatchDownloadStatus", "onWatchEpisodeRemoved", "onWatchPlaybackProgress")
+        Events(
+            "onWatchDownloadStatus",
+            "onWatchEpisodeRemoved",
+            "onWatchPlaybackProgress",
+            "onWatchEvents",
+        )
 
         OnStartObserving {
             val context = appContext.reactContext ?: return@OnStartObserving
@@ -119,6 +124,10 @@ class WearDataLayerModule :
 
         AsyncFunction("requestWatchPlaybackProgress") { promise: Promise ->
             readReplicatedPlaybackProgress(promise)
+        }
+
+        AsyncFunction("requestWatchEvents") { promise: Promise ->
+            readReplicatedWatchEvents(promise)
         }
 
         AsyncFunction("sendForceDownload") { promise: Promise ->
@@ -247,12 +256,51 @@ class WearDataLayerModule :
     override fun onDataChanged(events: DataEventBuffer) {
         for (event in events) {
             if (event.type != DataEvent.TYPE_CHANGED) continue
-            // Only the watch's path. The phone writes the other one, and Data Layer
+            // Only the watch's paths. The phone writes the others, and Data Layer
             // delivers a node its own writes back.
-            if (event.dataItem.uri.path != PATH_PLAYBACK_PROGRESS_WATCH) continue
-            val dataMap = DataMapItem.fromDataItem(event.dataItem).dataMap
-            emitPlaybackProgress(dataMap.getString(KEY_ITEMS), "live change")
+            when (event.dataItem.uri.path) {
+                PATH_PLAYBACK_PROGRESS_WATCH -> {
+                    val dataMap = DataMapItem.fromDataItem(event.dataItem).dataMap
+                    emitPlaybackProgress(dataMap.getString(KEY_ITEMS), "live change")
+                }
+                PATH_WATCH_EVENTS -> {
+                    val dataMap = DataMapItem.fromDataItem(event.dataItem).dataMap
+                    emitWatchEvents(dataMap.getString(KEY_ITEMS))
+                }
+            }
         }
+    }
+
+    /**
+     * Read the watch's event log as it stands right now. Called from JS after it
+     * subscribes, for the reason given on [readReplicatedPlaybackProgress]: the events
+     * that matter are usually recorded while this app is closed.
+     */
+    private fun readReplicatedWatchEvents(promise: Promise) {
+        val context = appContext.reactContext
+            ?: return promise.reject("ERR", "No context", null)
+        Wearable.getDataClient(context).dataItems
+            .addOnSuccessListener { items ->
+                for (item in items) {
+                    if (item.uri.path != PATH_WATCH_EVENTS) continue
+                    emitWatchEvents(DataMapItem.fromDataItem(item).dataMap.getString(KEY_ITEMS))
+                }
+                items.release()
+                promise.resolve(null)
+            }
+            .addOnFailureListener { e ->
+                Log.e(TAG, "Failed to read replicated watch events", e)
+                promise.reject("ERR", e.message ?: "getDataItems failed", e)
+            }
+    }
+
+    /**
+     * The JSON goes to JS as it is. JS validates it, so a newer watch can add a field or
+     * an event name without a change here.
+     */
+    private fun emitWatchEvents(json: String?) {
+        if (json.isNullOrEmpty()) return
+        sendEvent("onWatchEvents", mapOf("json" to json))
     }
 
     /**
@@ -344,6 +392,7 @@ class WearDataLayerModule :
         private const val PATH_RETRY_WATCH_EPISODE = "/podcatch/retry-watch-episode"
         private const val PATH_PLAYBACK_PROGRESS_PHONE = "/podcatch/playback-progress/phone"
         private const val PATH_PLAYBACK_PROGRESS_WATCH = "/podcatch/playback-progress/watch"
+        private const val PATH_WATCH_EVENTS = "/podcatch/watch-events"
         private const val KEY_ITEMS = "items"
         private const val KEY_UPDATED_AT = "updatedAt"
     }

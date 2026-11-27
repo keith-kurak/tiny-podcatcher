@@ -56,6 +56,12 @@ type WearDataLayerModuleEvents = {
    * arrives that way, and it is the common case.
    */
   onWatchPlaybackProgress: (event: { entries: WatchPlaybackProgress[] }) => void;
+  /**
+   * The watch published its event log. `json` is the raw payload: a JSON array of
+   * `{ id, name, at, attributes }`. It is not parsed in native code, so validate it.
+   * See `lib/watch-events.ts`.
+   */
+  onWatchEvents: (event: { json: string }) => void;
 };
 
 declare class WearDataLayerModule extends NativeModule<WearDataLayerModuleEvents> {
@@ -82,6 +88,8 @@ declare class WearDataLayerModule extends NativeModule<WearDataLayerModuleEvents
    * running, and the usual case is a position the watch recorded while it was closed.
    */
   requestWatchPlaybackProgress(): Promise<void>;
+  /** Re-emit `onWatchEvents` from the watch's already-replicated event log. */
+  requestWatchEvents(): Promise<void>;
 }
 
 export default requireNativeModule<WearDataLayerModule>("WearDataLayerModule");

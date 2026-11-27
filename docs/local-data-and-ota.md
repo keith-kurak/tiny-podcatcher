@@ -107,6 +107,7 @@ starts on 2026-09-26; keys that existed before then are grouped as the baseline.
 | `autoDownloadedEpisodes` | Background auto-download (runtime 1.0.4) | `{ phone: guid[], watch: guid[] }`. Episodes auto-download added, so pruning removes only those |
 | `autoPrunePhone`, `autoPruneWatch` | Background auto-download (runtime 1.0.4) | `'true'`/`'false'`. Absent means on |
 | `autoPruneKeepCount` | Background auto-download (runtime 1.0.4) | Integer 1–10. Absent or invalid means 3 |
+| `watchEventsSeen` | Watch events (runtime 1.0.4) | `string[]`, ids of watch events already reported as telemetry. Last 200. Old code ignores it |
 | `subscriptionsShowAutoDownload` | Auto-download indicator (runtime 1.0.4) | `'true'`/`'false'`. Absent means on. Old code ignores it |
 
 ---
@@ -114,6 +115,24 @@ starts on 2026-09-26; keys that existed before then are grouped as the baseline.
 ## 6. Change log
 
 Newest first. Add an entry for every change to stored data, including the result of the audit.
+
+### 2026-11-25 — watch events reported as telemetry (`keith/next-native-release`)
+
+Additive. New key `watchEventsSeen`. No existing key or type changed. The native module
+gains one event and one function, which ship in the 1.0.4 binary. JS on an older binary
+does not call the function.
+
+### 2026-11-25 — drag to reorder subscriptions (`keith/next-native-release`)
+
+Additive. No new key, and no change of shape.
+
+- `reorderSubscriptions` writes the `subscriptions` array in a new order. The order of that
+  array is the "Manual" sort. Older code reads the same array and shows it in that order.
+- `subscriptionsSortMode` still stores `unsorted` for the manual order. Only the menu label
+  changed, from "Unsorted" to "Manual".
+- New dependency `react-native-sortables`. It is JavaScript only. It uses
+  `react-native-reanimated` and `react-native-gesture-handler`, which the 1.0.4 binary
+  already contains.
 
 ### 2026-11-25 — auto-download indicator on the subscriptions tab (`keith/next-native-release`)
 

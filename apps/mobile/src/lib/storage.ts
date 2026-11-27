@@ -26,6 +26,7 @@ const AUTO_DOWNLOADED_KEY = 'autoDownloadedEpisodes';
 const AUTO_PRUNE_PHONE_KEY = 'autoPrunePhone';
 const AUTO_PRUNE_WATCH_KEY = 'autoPruneWatch';
 const AUTO_PRUNE_KEEP_KEY = 'autoPruneKeepCount';
+const WATCH_EVENTS_SEEN_KEY = 'watchEventsSeen';
 
 function episodesKey(podcastId: string) {
   return `episodes:${podcastId}`;
@@ -60,6 +61,27 @@ export function addSubscription(podcast: Podcast): void {
   // not remove this key on unsubscribe, so after an OTA rollback a stale one can outlive
   // its subscription and would otherwise switch the feature back on at resubscribe.
   Storage.removeItemSync(autoDownloadKey(podcast.id));
+}
+
+/**
+ * Store the subscriptions in the given order of ids. This order is the "Manual" sort.
+ *
+ * Same key and shape: only the order of the array changes. An id that is not subscribed is
+ * ignored, and a subscription that is not named keeps its place at the end, so a list that
+ * changed during a drag loses nothing.
+ */
+export function reorderSubscriptions(orderedIds: string[]): void {
+  const subs = getSubscriptions();
+  const byId = new Map(subs.map((s) => [s.id, s]));
+  const next: Podcast[] = [];
+  for (const id of orderedIds) {
+    const podcast = byId.get(id);
+    if (!podcast) continue;
+    next.push(podcast);
+    byId.delete(id);
+  }
+  next.push(...byId.values());
+  Storage.setItemSync(SUBSCRIPTIONS_KEY, JSON.stringify(next));
 }
 
 export function removeSubscription(podcastId: string): void {
@@ -221,6 +243,25 @@ export function getOnboardingSeen(): boolean {
 
 export function setOnboardingSeen(): void {
   Storage.setItemSync(ONBOARDING_SEEN_KEY, 'true');
+}
+
+/**
+ * Ids of the watch events already reported as telemetry, oldest first. The watch sends
+ * its whole recent log each time, so this is what stops a second report of one event.
+ */
+export function getSeenWatchEventIds(): string[] {
+  const raw = Storage.getItemSync(WATCH_EVENTS_SEEN_KEY);
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function setSeenWatchEventIds(ids: string[]): void {
+  Storage.setItemSync(WATCH_EVENTS_SEEN_KEY, JSON.stringify(ids));
 }
 
 /**
@@ -446,8 +487,10 @@ export function setSubscriptionsViewMode(mode: SubscriptionsViewMode): void {
 }
 
 /**
- * How the subscriptions tab orders its podcasts. `unsorted` is the order they were
- * subscribed in; `latest` puts the podcast with the newest episode first.
+ * How the subscriptions tab orders its podcasts. `unsorted` is the stored order, shown as
+ * "Manual": the order they were subscribed in, until the user drags them. `latest` puts
+ * the podcast with the newest episode first. The stored name stays `unsorted`, which older
+ * code reads.
  */
 export type SubscriptionsSortMode = 'unsorted' | 'latest';
 

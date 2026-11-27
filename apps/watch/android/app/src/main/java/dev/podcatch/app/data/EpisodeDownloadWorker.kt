@@ -296,6 +296,15 @@ class EpisodeDownloadWorker(
                         // and let the user see it, rather than retrying silently forever.
                         Log.e(TAG, "Giving up after $runAttemptCount network attempts")
                         SyncedWatchEpisodes.markError(episode.guid)
+                        WatchEventLog.record(
+                            applicationContext,
+                            WatchEventLog.DOWNLOAD_FAILED,
+                            mapOf(
+                                "episodeGuid" to episode.guid,
+                                "reason" to "network",
+                                "attempts" to runAttemptCount,
+                            ),
+                        )
                         WatchDownloadStatusReporter.reportStatus(applicationContext)
                         Result.failure()
                     } else {
@@ -306,6 +315,12 @@ class EpisodeDownloadWorker(
                 // retry stays an explicit user action.
                 Log.e(TAG, "Failed to download episode ${episode.guid}", e)
                 SyncedWatchEpisodes.markError(episode.guid)
+                WatchEventLog.record(
+                    applicationContext,
+                    WatchEventLog.DOWNLOAD_FAILED,
+                    // The exception class, not its message: a message can hold the URL.
+                    mapOf("episodeGuid" to episode.guid, "reason" to e.javaClass.simpleName),
+                )
                 WatchDownloadStatusReporter.reportStatus(applicationContext)
             }
         }

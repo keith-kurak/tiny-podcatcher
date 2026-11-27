@@ -119,6 +119,7 @@ import dev.podcatch.app.data.ArtworkScaler
 import dev.podcatch.app.data.SyncedWatchEpisodes
 import dev.podcatch.app.data.UpNextQueue
 import dev.podcatch.app.data.WatchDownloadStatusReporter
+import dev.podcatch.app.data.WatchEventLog
 import dev.podcatch.app.playback.EpisodeProgress
 import dev.podcatch.app.playback.EpisodeStatus
 import dev.podcatch.app.playback.PlaybackState
@@ -155,7 +156,13 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener {
         SyncedSettings.load(this)
         UpNextQueue.load(this)
         EpisodeListSort.load(this)
+        SyncedSubscriptions.load(this)
         PlaybackState.init(this)
+        WatchEventLog.record(
+            this,
+            WatchEventLog.APP_OPENED,
+            mapOf("episodes" to SyncedWatchEpisodes.episodes.value.size),
+        )
         setContent { PodcatchApp() }
     }
 
@@ -698,8 +705,9 @@ fun EpisodeListScreen(
     val queuedEpisodes = upNextGuids.mapNotNull { guid -> episodes.firstOrNull { it.guid == guid } }
     val sort by EpisodeListSort.sort.collectAsState()
     // The sort applies below the Up Next group only. Up Next is a play order.
-    val restEpisodes = remember(episodes, upNextGuids, sort) {
-        EpisodeListSort.apply(episodes.filterNot { it.guid in upNextGuids }, sort)
+    val podcastOrder by SyncedSubscriptions.podcastOrder.collectAsState()
+    val restEpisodes = remember(episodes, upNextGuids, sort, podcastOrder) {
+        EpisodeListSort.apply(episodes.filterNot { it.guid in upNextGuids }, sort, podcastOrder)
     }
     val menuQueued = menuEpisode?.let { UpNextQueue.contains(it.guid) } == true
 

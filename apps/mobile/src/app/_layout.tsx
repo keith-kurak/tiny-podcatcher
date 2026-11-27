@@ -3,7 +3,8 @@ import { ObserveRoot } from 'expo-observe';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { useColorScheme } from 'react-native';
+import { StyleSheet, useColorScheme } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { AppOnboarding } from '@/components/onboarding';
@@ -21,6 +22,8 @@ import {
   logWatchConnectionChecked,
 } from '@/lib/observe';
 import { queryClient } from '@/lib/query-client';
+import { useWatchEventReporting } from '@/lib/watch-events';
+import { publishSubscriptionOrder } from '@/lib/watch-subscription-order';
 import { getOnboardingSeen, setOnboardingSeen } from '@/lib/storage';
 import { WatchStatusProvider } from '@/lib/watch-status-context';
 
@@ -51,12 +54,16 @@ function RootLayout() {
   // for days on end should still pick up updates, whether or not anyone opens Settings.
   useAutoUpdate();
   useFeedAutoRefresh(queryClient);
+  useWatchEventReporting();
 
   useEffect(() => {
     logAppStarted();
     // Registration lives in the OS, and an install restored from backup, or a podcast
     // whose auto-download was set by an older build, can leave it out of step.
     void syncBackgroundRefreshRegistration();
+    // The watch sorts by this order. Sent each launch so that a watch paired after the
+    // last change still gets it.
+    publishSubscriptionOrder();
     // Once per launch, as asked. Reported whether or not a watch answers: "no watch
     // paired" is the interesting half of this signal, and an event that only exists on
     // success cannot tell the difference between absent and broken.
@@ -71,6 +78,8 @@ function RootLayout() {
   // <ObserveInteractiveMarker /> once it is genuinely usable.
 
   return (
+    // Drag to reorder on the subscriptions tab needs this above every gesture.
+    <GestureHandlerRootView style={styles.root}>
     <QueryClientProvider client={queryClient}>
       <DownloadProvider>
       <AutoDownloadRunner />
@@ -122,8 +131,15 @@ function RootLayout() {
       </WatchStatusProvider>
       </DownloadProvider>
     </QueryClientProvider>
+    </GestureHandlerRootView>
   );
 }
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+});
 
 // Wrapping the root is what records Time to First Render.
 export default ObserveRoot.wrap(RootLayout);

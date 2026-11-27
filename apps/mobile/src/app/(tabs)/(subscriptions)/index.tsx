@@ -1,10 +1,9 @@
-import { LegendList } from '@legendapp/list/react-native';
 import { FloatingActionButton, Host, Icon, useMaterialColors } from '@expo/ui/jetpack-compose';
 import { useQueryClient } from '@tanstack/react-query';
 import { ObserveInteractiveMarker } from 'expo-observe';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -13,7 +12,12 @@ import {
   useColorScheme,
   useWindowDimensions,
   View,
+  type StyleProp,
+  type ViewProps,
+  type ViewStyle,
 } from 'react-native';
+import Animated, { useAnimatedRef } from 'react-native-reanimated';
+import Sortable, { type SortableGridDragEndParams } from 'react-native-sortables';
 
 import { Image } from '@/components/image';
 import { RemoveDialog } from '@/components/remove-dialog';
@@ -38,6 +42,7 @@ import {
   getSubscriptionsSortMode,
   getSubscriptionsViewMode,
   removeSubscription,
+  reorderSubscriptions,
   setSubscriptionsShowAutoDownload,
   setSubscriptionsShowLatestDates,
   setSubscriptionsSortMode,
@@ -46,12 +51,12 @@ import {
   type SubscriptionsViewMode,
 } from '@/lib/storage';
 import { subscribeToStarterPodcasts } from '@/lib/starter-podcasts';
+import { publishSubscriptionOrder } from '@/lib/watch-subscription-order';
 import type { Podcast } from '@/lib/types';
 
 /** Colors.light and Colors.dark are const-asserted to different literal types. */
 type ThemeColors = Record<keyof (typeof Colors)['light'], string>;
 
-const LIST_ROW_HEIGHT = 72;
 const TILE_COLUMNS = 3;
 const TILE_GAP = Spacing.two;
 const AUTO_DOWNLOAD_SYMBOL = {
@@ -89,16 +94,27 @@ export default function SubscriptionsScreen() {
 
   const ids = useMemo(() => sortedPodcasts.map((p) => p.id), [sortedPodcasts]);
   const selection = useSelectionMode(ids);
-  // The list re-renders its items only when `extraData` changes, and the dates arrive
-  // after the first render. Without them here, a tile keeps the label it first drew.
-  const listExtraData = useMemo(
-    () => [selection.extraData, feedMeta, showLatestDates, showAutoDownload, autoDownloadIds],
-    [selection.extraData, feedMeta, showLatestDates, showAutoDownload, autoDownloadIds],
-  );
+  const scrollRef = useAnimatedRef<Animated.ScrollView>();
+  // Drag to reorder is for the manual order only, and not while selecting: a long press
+  // then has one meaning at a time.
+  const canReorder = !sortByLatest && !selection.active;
+
+  function handleDragEnd({ data, fromIndex, toIndex, key }: SortableGridDragEndParams<Podcast>) {
+    if (fromIndex === toIndex) {
+      // Picked up and put down in place. That is a long press, and a long press selects.
+      selection.start(key);
+      return;
+    }
+    reorderSubscriptions(data.map((p) => p.id));
+    setPodcasts(data);
+    publishSubscriptionOrder();
+  }
+
   const [confirmRemove, setConfirmRemove] = useState(false);
 
   function handleUnsubscribeSelected() {
     for (const id of selection.ids()) removeSubscription(id);
+    publishSubscriptionOrder();
     // `removeSubscription` also drops the podcast's cached episodes, so the downloads
     // and watch lists lose their join target and those rows disappear on their next
     // read. Re-reading here is what refreshes this screen.
@@ -111,6 +127,8 @@ export default function SubscriptionsScreen() {
     useCallback(() => {
       const subscriptions = getSubscriptions();
       setPodcasts(subscriptions);
+      // Subscribing and unsubscribing happen on other screens, and end back here.
+      publishSubscriptionOrder();
       setAutoDownloadIds(
         new Set(
           subscriptions
@@ -159,6 +177,7 @@ export default function SubscriptionsScreen() {
     try {
       const { added, failed } = await subscribeToStarterPodcasts();
       setPodcasts(getSubscriptions());
+      publishSubscriptionOrder();
       // Silent on a clean run — the shows appearing is the confirmation. Only speak up
       // when something is missing, so the user is not left wondering.
       if (failed.length > 0) {
@@ -224,7 +243,7 @@ export default function SubscriptionsScreen() {
                 icon={require('@/assets/icons/reorder.xml')}
                 isOn={!sortByLatest}
                 onPress={() => handleSortModeChange('unsorted')}>
-                Unsorted
+                Manual
               </Stack.Toolbar.MenuAction>
               <Stack.Toolbar.MenuAction
                 icon={require('@/assets/icons/schedule.xml')}
@@ -251,66 +270,60 @@ export default function SubscriptionsScreen() {
         </Stack.Toolbar>
       )}
 
-      <LegendList
-        // Remounts on layout change: item size and column count both change, and the list
-        // caches measurements keyed by index.
-        key={viewMode}
-        data={sortedPodcasts}
-        keyExtractor={(item) => item.id}
-        extraData={listExtraData}
-        numColumns={isTile ? TILE_COLUMNS : 1}
-        estimatedItemSize={isTile ? tileSize + TILE_GAP : LIST_ROW_HEIGHT}
-        recycleItems
-        contentContainerStyle={[
-          { padding: gridPadding, paddingBottom: gridPadding + nowPlayingInset },
-          podcasts.length === 0 && styles.emptyList,
-        ]}
-        renderItem={({ item }) =>
-          isTile ? (
-            <TileCell
-              podcast={item}
-              latestLabel={latestLabel(item)}
-              autoDownload={showAutoDownload && autoDownloadIds.has(item.id)}
-              size={tileSize}
-              placeholderColor={colors.backgroundElement}
-              selecting={selection.active}
-              selected={selection.isSelected(item.id)}
-              onToggle={() => selection.toggle(item.id)}
-              onStartSelection={() => selection.start(item.id)}
-              onPress={() =>
-                router.push({
-                  pathname: '/(tabs)/(subscriptions)/podcast/[id]',
-                  params: { id: item.id },
-                })
-              }
-            />
-          ) : (
-            <ListRow
-              podcast={item}
-              latestLabel={latestLabel(item)}
-              autoDownload={showAutoDownload && autoDownloadIds.has(item.id)}
-              colors={colors}
-              selecting={selection.active}
-              selected={selection.isSelected(item.id)}
-              onToggle={() => selection.toggle(item.id)}
-              onStartSelection={() => selection.start(item.id)}
-              onPress={() =>
-                router.push({
-                  pathname: '/(tabs)/(subscriptions)/podcast/[id]',
-                  params: { id: item.id },
-                })
-              }
-            />
-          )
-        }
-        ListEmptyComponent={
+      {podcasts.length === 0 ? (
+        <View style={styles.emptyList}>
           <EmptyState
             busy={addingStarters}
             colors={colors}
             onAddStarters={handleAddStarters}
           />
-        }
-      />
+        </View>
+      ) : (
+        <Animated.ScrollView
+          ref={scrollRef}
+          contentContainerStyle={{
+            padding: gridPadding,
+            paddingBottom: gridPadding + nowPlayingInset,
+          }}>
+          <Sortable.Grid
+            // Remounts on layout change: the column count and the item size both change.
+            key={viewMode}
+            data={sortedPodcasts}
+            keyExtractor={(item) => item.id}
+            columns={isTile ? TILE_COLUMNS : 1}
+            rowGap={isTile ? TILE_GAP : 0}
+            columnGap={TILE_GAP}
+            sortEnabled={canReorder}
+            scrollableRef={scrollRef}
+            onDragEnd={handleDragEnd}
+            // No enter animation: a view change remounts the grid, and the cells must not fade in.
+            itemEntering={null}
+            renderItem={({ item }) => {
+              const shared = {
+                podcast: item,
+                latestLabel: latestLabel(item),
+                autoDownload: showAutoDownload && autoDownloadIds.has(item.id),
+                selecting: selection.active,
+                selected: selection.isSelected(item.id),
+                onToggle: () => selection.toggle(item.id),
+                // While a drag can start, the drag owns the long press. A drag that ends
+                // where it began starts the selection: see `handleDragEnd`.
+                onStartSelection: canReorder ? undefined : () => selection.start(item.id),
+                onPress: () =>
+                  router.push({
+                    pathname: '/(tabs)/(subscriptions)/podcast/[id]',
+                    params: { id: item.id },
+                  }),
+              };
+              return isTile ? (
+                <TileCell {...shared} size={tileSize} placeholderColor={colors.backgroundElement} />
+              ) : (
+                <ListRow {...shared} colors={colors} />
+              );
+            }}
+          />
+        </Animated.ScrollView>
+      )}
 
       {/*
         Material FAB from Expo UI's Jetpack Compose bindings. `Host` bridges the Compose
@@ -392,6 +405,45 @@ function EmptyState({
   );
 }
 
+/**
+ * The touch target of a podcast cell.
+ *
+ * `Sortable.Touchable`, not `Pressable`. Inside the sortable grid a `Pressable` also fires
+ * `onPress` when a long press ends without a move, so picking a tile up and putting it down
+ * opened the podcast. This one fails its tap when the drag gesture takes the touch.
+ */
+function CellTouchable({
+  onPress,
+  onLongPress,
+  style,
+  children,
+  ...accessibility
+}: {
+  onPress: () => void;
+  onLongPress?: () => void;
+  style?: StyleProp<ViewStyle>;
+  children: ReactNode;
+} & Pick<ViewProps, 'accessibilityLabel' | 'accessibilityState'>) {
+  // No pressed state. The touch-down and touch-up callbacks are not a pair here: when the
+  // drag takes the touch, touch-up does not come, and the cell stayed dimmed.
+  return (
+    <Sortable.Touchable
+      onTap={onPress}
+      onLongPress={onLongPress}
+      accessible
+      accessibilityRole="button"
+      // A screen reader activates the cell with an action, not with a touch gesture.
+      accessibilityActions={ACTIVATE_ACTION}
+      onAccessibilityAction={onPress}
+      {...accessibility}
+      style={style}>
+      {children}
+    </Sortable.Touchable>
+  );
+}
+
+const ACTIVATE_ACTION = [{ name: 'activate' }] as const;
+
 /** Artwork-only grid cell. The title is exposed to screen readers, not drawn. */
 function TileCell({
   podcast,
@@ -413,20 +465,17 @@ function TileCell({
   selecting: boolean;
   selected: boolean;
   onToggle: () => void;
-  onStartSelection: () => void;
+  onStartSelection?: () => void;
   onPress: () => void;
 }) {
   return (
-    <Pressable
+    <CellTouchable
       onPress={selecting ? onToggle : onPress}
       onLongPress={onStartSelection}
-      accessibilityRole="button"
       accessibilityLabel={autoDownload ? `${podcast.title}, auto-download on` : podcast.title}
       accessibilityState={selecting ? { selected } : undefined}
-      style={({ pressed }) => [
-        { width: size, height: size, marginBottom: TILE_GAP },
-        pressed && styles.pressed,
-      ]}>
+      // The grid sets the width. The height makes the tile square.
+      style={{ height: size }}>
       {podcast.artworkUrl ? (
         <Image
           source={{ uri: podcast.artworkUrl }}
@@ -449,7 +498,7 @@ function TileCell({
       {autoDownload && <AutoDownloadTag />}
       {latestLabel && <DateTag label={latestLabel} />}
       <TileSelectionOverlay selected={selected} />
-    </Pressable>
+    </CellTouchable>
   );
 }
 
@@ -471,18 +520,14 @@ function ListRow({
   selecting: boolean;
   selected: boolean;
   onToggle: () => void;
-  onStartSelection: () => void;
+  onStartSelection?: () => void;
   onPress: () => void;
 }) {
   const selectedStyle = useSelectedRowStyle(selected);
 
   return (
-    <Pressable
-      style={({ pressed }) => [
-        styles.row,
-        { backgroundColor: pressed ? colors.backgroundSelected : 'transparent' },
-        selectedStyle,
-      ]}
+    <CellTouchable
+      style={[styles.row, selectedStyle]}
       accessibilityState={selecting ? { selected } : undefined}
       onLongPress={onStartSelection}
       onPress={selecting ? onToggle : onPress}>
@@ -531,7 +576,7 @@ function ListRow({
           )}
         </View>
       )}
-    </Pressable>
+    </CellTouchable>
   );
 }
 
