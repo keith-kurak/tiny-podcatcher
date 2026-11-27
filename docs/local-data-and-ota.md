@@ -116,6 +116,12 @@ starts on 2026-09-26; keys that existed before then are grouped as the baseline.
 
 Newest first. Add an entry for every change to stored data, including the result of the audit.
 
+### 2026-11-27 — default watch storage limit 1.5 GB to 2 GB (`keith/next-native-release`)
+
+No stored key or shape changed. `DefaultWatchLimitBytes` applies only when
+`watchStorageLimitBytes` is absent. A stored value is not touched. An older bundle on the same
+data uses 1.5 GB again for a user who never set a value, which is safe in both directions.
+
 ### 2026-11-25 — watch events reported as telemetry (`keith/next-native-release`)
 
 Additive. New key `watchEventsSeen`. No existing key or type changed. The native module

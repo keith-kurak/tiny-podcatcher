@@ -1098,6 +1098,14 @@ duplication).
 
 Newest first. Add an entry whenever sync behavior changes.
 
+### 2026-11-27 — default watch storage limit 2 GB, sharper player backdrop
+
+No contract change, no version bump.
+
+- Phone: the default of the phone-side watch storage limit (**K20**) is 2 GB, up from 1.5 GB.
+  It applies only when the user has set no value. JS only.
+- Watch: the blur of the artwork behind the player is 8 dp, down from 16 dp. Watch build only.
+
 ### 2026-11-25 — `Manual (from phone)` list sort, watch connection banner
 
 - **New watch sort option `Manual (from phone)`.** See [List order](#list-order--watch-only).

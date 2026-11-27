@@ -293,8 +293,8 @@ export function setSelectedUpdateChannel(channel: string): void {
 
 /** Default phone allowance: 10 GB. */
 export const DefaultPhoneLimitBytes = 10 * 1024 ** 3;
-/** Default watch allowance: 1.5 GB. Watches have far less room than phones. */
-export const DefaultWatchLimitBytes = 1.5 * 1024 ** 3;
+/** Default watch allowance: 2 GB. Watches have far less room than phones. */
+export const DefaultWatchLimitBytes = 2 * 1024 ** 3;
 
 function getBooleanSetting(key: string, fallback: boolean): boolean {
   const raw = Storage.getItemSync(key);
