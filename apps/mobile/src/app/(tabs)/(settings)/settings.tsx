@@ -154,7 +154,7 @@ export default function SettingsScreen() {
       const file = new File(Paths.cache, EXPORT_FILE_NAME);
       if (file.exists) file.delete();
       file.create();
-      file.write(buildOpml(podcasts));
+      await file.write(buildOpml(podcasts));
 
       if (!(await Sharing.isAvailableAsync())) {
         Alert.alert('Export failed', 'Sharing is not available on this device.');

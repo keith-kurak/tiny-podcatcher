@@ -116,6 +116,13 @@ starts on 2026-09-26; keys that existed before then are grouped as the baseline.
 
 Newest first. Add an entry for every change to stored data, including the result of the audit.
 
+### 2026-11-29 — Expo SDK 58, runtime 1.0.4 to 1.0.5 (`keith/next-native-release`)
+
+No stored key or shape changed. `version` goes from 1.0.4 to 1.0.5 because the native code
+changed: Expo SDK 57 to 58 and React Native 0.86 to 0.88. JS for SDK 58 must never reach a
+1.0.4 binary as an OTA update, and JS for SDK 57 must never reach a 1.0.5 binary. Ship it in a
+store build. The Data Layer contract did not change, so the watch app needs no new build.
+
 ### 2026-11-27 — default watch storage limit 1.5 GB to 2 GB (`keith/next-native-release`)
 
 No stored key or shape changed. `DefaultWatchLimitBytes` applies only when
