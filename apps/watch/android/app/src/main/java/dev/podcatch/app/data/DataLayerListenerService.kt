@@ -22,6 +22,7 @@ class DataLayerListenerService : WearableListenerService() {
             when (item.uri.path) {
                 DataLayerContract.PATH_SUBSCRIPTIONS -> {
                     Log.d(TAG, "Subscriptions synced (updatedAt=$updatedAt)")
+                    SyncedSubscriptions.load(applicationContext)
                     SyncedSubscriptions.update(json)
                 }
                 DataLayerContract.PATH_SETTINGS -> {

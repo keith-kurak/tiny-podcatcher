@@ -74,6 +74,13 @@ object DownloadRunGuard {
                 .putInt(KEY_CRASH_COUNT, count)
                 .remove(KEY_RUN_BOOT_ID)
                 .apply()
+            // Once per crash, here where it is counted. A refused run does not come
+            // through this branch, so a tripped breaker is not reported again on each run.
+            WatchEventLog.record(
+                context,
+                WatchEventLog.DOWNLOAD_RUN_CRASHED,
+                mapOf("consecutive" to count, "breakerTripped" to (count >= MAX_SUSPECT_CRASHES)),
+            )
         }
 
         if (count >= MAX_SUSPECT_CRASHES) {
@@ -105,8 +112,14 @@ object DownloadRunGuard {
      * That intent outranks the breaker — clear it so the next enqueue runs.
      */
     fun resetBreaker(context: Context) {
-        if (prefs(context).getInt(KEY_CRASH_COUNT, 0) == 0) return
+        val count = prefs(context).getInt(KEY_CRASH_COUNT, 0)
+        if (count == 0) return
         Log.d(TAG, "Breaker reset by user action")
+        WatchEventLog.record(
+            context,
+            WatchEventLog.DOWNLOAD_BREAKER_RESET,
+            mapOf("consecutive" to count, "wasTripped" to (count >= MAX_SUSPECT_CRASHES)),
+        )
         prefs(context).edit()
             .putInt(KEY_CRASH_COUNT, 0)
             .remove(KEY_RUN_BOOT_ID)
@@ -117,6 +130,7 @@ object DownloadRunGuard {
         val prefs = prefs(context)
         if (prefs.getBoolean(KEY_OUT_OF_SPACE, false) == outOfSpace) return
         prefs.edit().putBoolean(KEY_OUT_OF_SPACE, outOfSpace).apply()
+        if (outOfSpace) WatchEventLog.record(context, WatchEventLog.DOWNLOAD_OUT_OF_SPACE)
     }
 
     fun isOutOfSpace(context: Context): Boolean =

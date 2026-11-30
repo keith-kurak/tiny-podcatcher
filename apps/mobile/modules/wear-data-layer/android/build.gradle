@@ -3,6 +3,10 @@ plugins {
   id 'expo-module-gradle-plugin'
 }
 
+// Expo autolinking (SDK 58) requires a project version for each module.
+group = 'expo.modules.weardatalayer'
+version = '1.0.0'
+
 android {
   namespace "expo.modules.weardatalayer"
   defaultConfig {

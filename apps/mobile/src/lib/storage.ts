@@ -12,6 +12,7 @@ const WIFI_ONLY_KEY = 'wifiOnlyDownloads';
 const SUBSCRIPTIONS_VIEW_KEY = 'subscriptionsViewMode';
 const SUBSCRIPTIONS_SORT_KEY = 'subscriptionsSortMode';
 const SUBSCRIPTIONS_DATES_KEY = 'subscriptionsShowLatestDates';
+const SUBSCRIPTIONS_AUTO_DOWNLOAD_KEY = 'subscriptionsShowAutoDownload';
 const PHONE_LIMIT_ON_KEY = 'phoneStorageLimitEnabled';
 const PHONE_LIMIT_BYTES_KEY = 'phoneStorageLimitBytes';
 const WATCH_LIMIT_ON_KEY = 'watchStorageLimitEnabled';
@@ -21,6 +22,11 @@ const SYNC_PLAYBACK_KEY = 'syncPlaybackProgress';
 const PLAYBACK_EPOCH_KEY = 'playbackProgressEpoch';
 const ONBOARDING_SEEN_KEY = 'onboardingSeen';
 const UPDATE_CHANNEL_KEY = 'updateChannel';
+const AUTO_DOWNLOADED_KEY = 'autoDownloadedEpisodes';
+const AUTO_PRUNE_PHONE_KEY = 'autoPrunePhone';
+const AUTO_PRUNE_WATCH_KEY = 'autoPruneWatch';
+const AUTO_PRUNE_KEEP_KEY = 'autoPruneKeepCount';
+const WATCH_EVENTS_SEEN_KEY = 'watchEventsSeen';
 
 function episodesKey(podcastId: string) {
   return `episodes:${podcastId}`;
@@ -55,6 +61,27 @@ export function addSubscription(podcast: Podcast): void {
   // not remove this key on unsubscribe, so after an OTA rollback a stale one can outlive
   // its subscription and would otherwise switch the feature back on at resubscribe.
   Storage.removeItemSync(autoDownloadKey(podcast.id));
+}
+
+/**
+ * Store the subscriptions in the given order of ids. This order is the "Manual" sort.
+ *
+ * Same key and shape: only the order of the array changes. An id that is not subscribed is
+ * ignored, and a subscription that is not named keeps its place at the end, so a list that
+ * changed during a drag loses nothing.
+ */
+export function reorderSubscriptions(orderedIds: string[]): void {
+  const subs = getSubscriptions();
+  const byId = new Map(subs.map((s) => [s.id, s]));
+  const next: Podcast[] = [];
+  for (const id of orderedIds) {
+    const podcast = byId.get(id);
+    if (!podcast) continue;
+    next.push(podcast);
+    byId.delete(id);
+  }
+  next.push(...byId.values());
+  Storage.setItemSync(SUBSCRIPTIONS_KEY, JSON.stringify(next));
 }
 
 export function removeSubscription(podcastId: string): void {
@@ -154,6 +181,7 @@ export function removeFromDownloads(episodeGuid: string): void {
   }
   const filtered = downloads.filter((d) => d.episodeGuid !== episodeGuid);
   Storage.setItemSync(DOWNLOADS_KEY, JSON.stringify(filtered));
+  unmarkAutoDownloaded('phone', [episodeGuid]);
 }
 
 export function isInDownloads(episodeGuid: string): boolean {
@@ -180,6 +208,7 @@ export function addToWatchList(podcastId: string, episodeGuid: string): void {
 export function removeFromWatchList(episodeGuid: string): void {
   const list = getWatchList().filter((w) => w.episodeGuid !== episodeGuid);
   Storage.setItemSync(WATCH_LIST_KEY, JSON.stringify(list));
+  unmarkAutoDownloaded('watch', [episodeGuid]);
 }
 
 export function isOnWatchList(episodeGuid: string): boolean {
@@ -217,6 +246,25 @@ export function setOnboardingSeen(): void {
 }
 
 /**
+ * Ids of the watch events already reported as telemetry, oldest first. The watch sends
+ * its whole recent log each time, so this is what stops a second report of one event.
+ */
+export function getSeenWatchEventIds(): string[] {
+  const raw = Storage.getItemSync(WATCH_EVENTS_SEEN_KEY);
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function setSeenWatchEventIds(ids: string[]): void {
+  Storage.setItemSync(WATCH_EVENTS_SEEN_KEY, JSON.stringify(ids));
+}
+
+/**
  * The OTA update channel chosen on the Extra Stuff screen, or null if none was ever chosen.
  *
  * expo-updates persists the channel override itself, but offers no way to read it back, and
@@ -245,8 +293,8 @@ export function setSelectedUpdateChannel(channel: string): void {
 
 /** Default phone allowance: 10 GB. */
 export const DefaultPhoneLimitBytes = 10 * 1024 ** 3;
-/** Default watch allowance: 1.5 GB. Watches have far less room than phones. */
-export const DefaultWatchLimitBytes = 1.5 * 1024 ** 3;
+/** Default watch allowance: 2 GB. Watches have far less room than phones. */
+export const DefaultWatchLimitBytes = 2 * 1024 ** 3;
 
 function getBooleanSetting(key: string, fallback: boolean): boolean {
   const raw = Storage.getItemSync(key);
@@ -439,8 +487,10 @@ export function setSubscriptionsViewMode(mode: SubscriptionsViewMode): void {
 }
 
 /**
- * How the subscriptions tab orders its podcasts. `unsorted` is the order they were
- * subscribed in; `latest` puts the podcast with the newest episode first.
+ * How the subscriptions tab orders its podcasts. `unsorted` is the stored order, shown as
+ * "Manual": the order they were subscribed in, until the user drags them. `latest` puts
+ * the podcast with the newest episode first. The stored name stays `unsorted`, which older
+ * code reads.
  */
 export type SubscriptionsSortMode = 'unsorted' | 'latest';
 
@@ -459,6 +509,15 @@ export function getSubscriptionsShowLatestDates(): boolean {
 
 export function setSubscriptionsShowLatestDates(show: boolean): void {
   Storage.setItemSync(SUBSCRIPTIONS_DATES_KEY, String(show));
+}
+
+/** Whether the subscriptions tab marks each podcast that auto-downloads. On by default. */
+export function getSubscriptionsShowAutoDownload(): boolean {
+  return Storage.getItemSync(SUBSCRIPTIONS_AUTO_DOWNLOAD_KEY) !== 'false';
+}
+
+export function setSubscriptionsShowAutoDownload(show: boolean): void {
+  Storage.setItemSync(SUBSCRIPTIONS_AUTO_DOWNLOAD_KEY, String(show));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -493,6 +552,91 @@ export function getAutoDownloadState(podcastId: string): AutoDownloadState {
 
 export function setAutoDownloadState(podcastId: string, state: AutoDownloadState): void {
   Storage.setItemSync(autoDownloadKey(podcastId), JSON.stringify(state));
+}
+
+/** True when any subscribed podcast auto-downloads to the phone or the watch. */
+export function hasAnyAutoDownloadEnabled(): boolean {
+  return getSubscriptions().some((p) => {
+    const state = getAutoDownloadState(p.id);
+    return state.phone.enabled || state.watch.enabled;
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// AUTO-DOWNLOAD PRUNING
+//
+// Episodes that auto-download added, per destination, so that pruning only ever
+// removes those. An episode the user added by hand is never pruned. A mark is
+// dropped when its episode leaves the downloads or the watch list, so an episode
+// removed and then added again by hand is not pruned either.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Default number of auto-downloaded episodes kept per podcast. */
+export const DefaultAutoPruneKeepCount = 3;
+export const MinAutoPruneKeepCount = 1;
+export const MaxAutoPruneKeepCount = 10;
+
+type AutoDownloadedMarks = Record<AutoDownloadDestination, string[]>;
+
+function getAutoDownloadedMarks(): AutoDownloadedMarks {
+  const raw = Storage.getItemSync(AUTO_DOWNLOADED_KEY);
+  const stored = raw ? (JSON.parse(raw) as Partial<AutoDownloadedMarks>) : {};
+  return { phone: stored.phone ?? [], watch: stored.watch ?? [] };
+}
+
+function setAutoDownloadedMarks(marks: AutoDownloadedMarks): void {
+  Storage.setItemSync(AUTO_DOWNLOADED_KEY, JSON.stringify(marks));
+}
+
+/** Guids that auto-download added to this destination and that are still marked. */
+export function getAutoDownloadedGuids(dest: AutoDownloadDestination): Set<string> {
+  return new Set(getAutoDownloadedMarks()[dest]);
+}
+
+export function markAutoDownloaded(dest: AutoDownloadDestination, episodeGuid: string): void {
+  const marks = getAutoDownloadedMarks();
+  if (marks[dest].includes(episodeGuid)) return;
+  marks[dest].push(episodeGuid);
+  setAutoDownloadedMarks(marks);
+}
+
+/** Drop marks for any of these guids. A no-op when none of them is marked. */
+export function unmarkAutoDownloaded(dest: AutoDownloadDestination, episodeGuids: string[]): void {
+  const marks = getAutoDownloadedMarks();
+  const drop = new Set(episodeGuids);
+  const kept = marks[dest].filter((g) => !drop.has(g));
+  if (kept.length === marks[dest].length) return;
+  marks[dest] = kept;
+  setAutoDownloadedMarks(marks);
+}
+
+function autoPruneKey(dest: AutoDownloadDestination) {
+  return dest === 'phone' ? AUTO_PRUNE_PHONE_KEY : AUTO_PRUNE_WATCH_KEY;
+}
+
+/**
+ * Whether old auto-downloaded episodes are removed from this destination. On by
+ * default: without it, background auto-download fills the device one episode at a time.
+ */
+export function getAutoPruneEnabled(dest: AutoDownloadDestination): boolean {
+  return getBooleanSetting(autoPruneKey(dest), true);
+}
+
+export function setAutoPruneEnabled(dest: AutoDownloadDestination, enabled: boolean): void {
+  Storage.setItemSync(autoPruneKey(dest), String(enabled));
+}
+
+/** How many auto-downloaded episodes of each podcast pruning keeps. Shared by both destinations. */
+export function getAutoPruneKeepCount(): number {
+  const raw = Storage.getItemSync(AUTO_PRUNE_KEEP_KEY);
+  const n = raw == null ? NaN : Number(raw);
+  if (!Number.isInteger(n)) return DefaultAutoPruneKeepCount;
+  return Math.min(MaxAutoPruneKeepCount, Math.max(MinAutoPruneKeepCount, n));
+}
+
+export function setAutoPruneKeepCount(count: number): void {
+  const n = Math.min(MaxAutoPruneKeepCount, Math.max(MinAutoPruneKeepCount, Math.round(count)));
+  Storage.setItemSync(AUTO_PRUNE_KEEP_KEY, String(n));
 }
 
 function playbackKey(episodeGuid: string) {

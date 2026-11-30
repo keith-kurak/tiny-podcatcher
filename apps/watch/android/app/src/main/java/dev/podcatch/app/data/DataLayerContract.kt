@@ -23,6 +23,8 @@ object DataLayerContract {
     // overwrite the other's copy before anyone merged them.
     const val PATH_PLAYBACK_PROGRESS_PHONE = "/podcatch/playback-progress/phone"
     const val PATH_PLAYBACK_PROGRESS_WATCH = "/podcatch/playback-progress/watch"
+    /** Watch -> phone: the log of [WatchEventLog]. Added in watch API 1.2.0. */
+    const val PATH_WATCH_EVENTS = "/podcatch/watch-events"
     // MessageClient paths (transient RPC)
     const val PATH_REQUEST_SYNC = "/podcatch/request-sync"
     const val PATH_REQUEST_DOWNLOAD_STATUS = "/podcatch/request-download-status"

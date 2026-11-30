@@ -133,3 +133,40 @@ export function logWatchPlaybackCompleted(attributes: WatchPlaybackAttributes): 
     attributes,
   });
 }
+
+/**
+ * Display names for the watch events this build knows. See `WatchEventLog.kt` on the
+ * watch, which holds the names. A name that is not here is still reported, with the name
+ * as its display name: a newer watch adds events without a phone release.
+ */
+const WATCH_EVENT_DISPLAY_NAMES: Record<string, string> = {
+  'app.opened': 'Watch app opened',
+  'download.run_crashed': 'Watch restarted during a download run',
+  'download.breaker_reset': 'Watch download breaker reset',
+  'download.failed': 'Watch download failed',
+  'download.out_of_space': 'Watch out of space for downloads',
+  'list.sort_changed': 'Watch list sort changed',
+};
+
+/**
+ * Something the watch recorded and sent over the Data Layer. Reported as
+ * `watch.<name>`.
+ *
+ * The watch has no telemetry of its own, so this is a second-hand account. It is logged
+ * when the event reaches this phone, which can be much later than it happened, so the
+ * time on the watch goes along as `occurredAt` and the delay as `delaySeconds`.
+ */
+export function logWatchEvent(event: {
+  name: string;
+  at: number;
+  attributes: Record<string, string | number | boolean>;
+}): void {
+  Observe.logEvent(`watch.${event.name}`, {
+    displayName: WATCH_EVENT_DISPLAY_NAMES[event.name] ?? `Watch: ${event.name}`,
+    attributes: {
+      ...event.attributes,
+      occurredAt: new Date(event.at).toISOString(),
+      delaySeconds: Math.max(0, Math.round((Date.now() - event.at) / 1000)),
+    },
+  });
+}

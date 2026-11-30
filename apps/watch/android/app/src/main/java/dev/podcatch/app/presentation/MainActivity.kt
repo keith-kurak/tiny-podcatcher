@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SignalWifiOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -59,7 +60,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -72,6 +72,8 @@ import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.ScalingLazyListState
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.material.Button
+import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Card
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
@@ -79,7 +81,6 @@ import androidx.wear.compose.material.CircularProgressIndicator
 import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.MaterialTheme
-import androidx.wear.compose.material.dialog.Alert
 import androidx.wear.compose.material.dialog.Dialog
 import androidx.wear.compose.material.PositionIndicator
 import androidx.wear.compose.material.Scaffold
@@ -100,7 +101,6 @@ import com.google.android.horologist.compose.ambient.AmbientAware
 import com.google.android.horologist.compose.ambient.AmbientState
 import androidx.work.ExistingWorkPolicy
 import androidx.work.WorkManager
-import coil.compose.AsyncImage
 import com.google.android.gms.wearable.DataClient
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
@@ -109,19 +109,21 @@ import com.google.android.gms.wearable.Wearable
 import dev.podcatch.app.data.DataLayerContract
 import dev.podcatch.app.data.DownloadRunGuard
 import dev.podcatch.app.data.EpisodeDownloadWorker
+import dev.podcatch.app.data.EpisodeListSort
 import dev.podcatch.app.data.PhoneRequests
 import dev.podcatch.app.data.PlaybackProgressSync
 import dev.podcatch.app.data.WatchEpisode
 import dev.podcatch.app.data.SyncedSettings
 import dev.podcatch.app.data.SyncedSubscriptions
+import dev.podcatch.app.data.ArtworkScaler
 import dev.podcatch.app.data.SyncedWatchEpisodes
 import dev.podcatch.app.data.UpNextQueue
 import dev.podcatch.app.data.WatchDownloadStatusReporter
+import dev.podcatch.app.data.WatchEventLog
 import dev.podcatch.app.playback.EpisodeProgress
 import dev.podcatch.app.playback.EpisodeStatus
 import dev.podcatch.app.playback.PlaybackState
 import dev.podcatch.app.playback.statusOf
-import java.io.File
 import kotlinx.coroutines.launch
 import dev.podcatch.app.presentation.theme.PodcatchTheme
 
@@ -147,9 +149,20 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener {
         DownloadRunGuard.resetBreaker(this)
         SyncedWatchEpisodes.load(this)
         SyncedWatchEpisodes.artworkDir?.mkdirs()
+        // Artwork cached at feed size by an older build decodes slowly in the list. Off
+        // the main thread: each large file is decoded once. A small file is skipped on its
+        // size alone, so later launches cost almost nothing.
+        Thread { ArtworkScaler.shrinkAll(SyncedWatchEpisodes.artworkDir) }.start()
         SyncedSettings.load(this)
         UpNextQueue.load(this)
+        EpisodeListSort.load(this)
+        SyncedSubscriptions.load(this)
         PlaybackState.init(this)
+        WatchEventLog.record(
+            this,
+            WatchEventLog.APP_OPENED,
+            mapOf("episodes" to SyncedWatchEpisodes.episodes.value.size),
+        )
         setContent { PodcatchApp() }
     }
 
@@ -233,9 +246,8 @@ class MainActivity : ComponentActivity(), DataClient.OnDataChangedListener {
 
     private fun enqueueDownloads() {
         val hasWork = SyncedWatchEpisodes.episodes.value.any { episode ->
-            (episode.localPath == null && episode.audioUrl.isNotBlank()) ||
-                (episode.artworkPath == null && episode.artworkUrl.isNotBlank())
-        }
+            episode.localPath == null && episode.audioUrl.isNotBlank()
+        } || SyncedWatchEpisodes.missingArtworkUrls().isNotEmpty()
         if (!hasWork) return
 
         WorkManager.getInstance(this).enqueueUniqueWork(
@@ -274,17 +286,30 @@ private fun EpisodeActionsDialog(
     // Visibility is its own flag, not `episode != null`. The caller keeps the episode around
     // after acting on it so the exit animation renders the state the user actually saw.
     Dialog(showDialog = visible, onDismissRequest = onDismiss) {
-        Alert(
-            title = {
+        // A plain list, not `Alert`. `Alert` does not centre its first and last items, so
+        // on a round screen the title and the last chip stopped against the bezel, cut
+        // off, with no way to scroll them into view. The default auto-centring of
+        // `ScalingLazyColumn` lets every item reach the middle of the screen.
+        ScalingLazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colors.background),
+            // Opens on the status line, with the title above it and the first action below.
+            state = rememberScalingLazyListState(initialCenterItemIndex = 1),
+            contentPadding = PaddingValues(horizontal = 8.dp),
+        ) {
+            item {
                 Text(
                     text = episode?.title.orEmpty(),
                     style = MaterialTheme.typography.title3,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
+                    // The screen is narrowest where the title sits.
+                    modifier = Modifier.fillMaxWidth(0.8f),
                 )
-            },
-            message = {
+            }
+            item {
                 Text(
                     text = when {
                         episode?.error == true -> "Download failed"
@@ -293,9 +318,9 @@ private fun EpisodeActionsDialog(
                     },
                     style = MaterialTheme.typography.caption2,
                     textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(bottom = 4.dp),
                 )
-            },
-        ) {
+            }
             if (!isDownloaded) {
                 item {
                     Chip(
@@ -457,7 +482,11 @@ fun PodcatchApp() {
                             onNowPlayingClick = { guid ->
                                 navController.navigate("player/${Uri.encode(guid)}")
                             },
+                            onSettingsClick = { navController.navigate("listSettings") },
                         )
+                    }
+                    composable("listSettings") {
+                        ListSettingsScreen(onBack = { navController.popBackStack() })
                     }
                     composable("player/{guid}") { backStackEntry ->
                         val guid = backStackEntry.arguments?.getString("guid")
@@ -529,19 +558,16 @@ private fun EpisodeCard(
                     onLongClick = onLongClick,
                 ),
         ) {
-            val artworkModel = episode.artworkPath?.let { File(it) }
-                ?: episode.artworkUrl.takeIf { it.isNotBlank() }
-            if (artworkModel != null) {
-                AsyncImage(
-                    model = artworkModel,
-                    contentDescription = episode.podcastTitle,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(6.dp)),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-            }
+            // The slot is always there, artwork or not, so the title does not shift
+            // sideways when the image arrives.
+            EpisodeArtwork(
+                episode = episode,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.White.copy(alpha = 0.08f)),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = episode.title,
@@ -654,6 +680,7 @@ fun EpisodeListScreen(
     isAmbient: Boolean,
     onEpisodeClick: (WatchEpisode) -> Unit,
     onNowPlayingClick: (String) -> Unit,
+    onSettingsClick: () -> Unit,
 ) {
     val episodes by SyncedWatchEpisodes.episodes.collectAsState()
     val progressByGuid by PlaybackState.progress.collectAsState()
@@ -676,7 +703,12 @@ fun EpisodeListScreen(
     // Queued episodes float to the top in QUEUE order, not list order — the queue is a
     // play order, and showing it sorted any other way would misrepresent what plays next.
     val queuedEpisodes = upNextGuids.mapNotNull { guid -> episodes.firstOrNull { it.guid == guid } }
-    val restEpisodes = episodes.filterNot { it.guid in upNextGuids }
+    val sort by EpisodeListSort.sort.collectAsState()
+    // The sort applies below the Up Next group only. Up Next is a play order.
+    val podcastOrder by SyncedSubscriptions.podcastOrder.collectAsState()
+    val restEpisodes = remember(episodes, upNextGuids, sort, podcastOrder) {
+        EpisodeListSort.apply(episodes.filterNot { it.guid in upNextGuids }, sort, podcastOrder)
+    }
     val menuQueued = menuEpisode?.let { UpNextQueue.contains(it.guid) } == true
 
     EpisodeActionsDialog(
@@ -768,6 +800,22 @@ fun EpisodeListScreen(
                             menuVisible = true
                         },
                     )
+                }
+                // Last in the list, so it costs no space until someone scrolls for it.
+                item {
+                    Button(
+                        onClick = onSettingsClick,
+                        colors = ButtonDefaults.secondaryButtonColors(),
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .size(ButtonDefaults.SmallButtonSize),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "List options",
+                            modifier = Modifier.size(ButtonDefaults.SmallIconSize),
+                        )
+                    }
                 }
             }
         }

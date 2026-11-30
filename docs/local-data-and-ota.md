@@ -104,12 +104,73 @@ starts on 2026-09-26; keys that existed before then are grouped as the baseline.
 | `subscriptionsSortMode` | #48 | Old code ignores it |
 | `subscriptionsShowLatestDates` | #48 | Old code ignores it |
 | `autoDownload:<podcastId>` | Auto-download | Per-podcast opt-in, and the last episode handled per destination |
+| `autoDownloadedEpisodes` | Background auto-download (runtime 1.0.4) | `{ phone: guid[], watch: guid[] }`. Episodes auto-download added, so pruning removes only those |
+| `autoPrunePhone`, `autoPruneWatch` | Background auto-download (runtime 1.0.4) | `'true'`/`'false'`. Absent means on |
+| `autoPruneKeepCount` | Background auto-download (runtime 1.0.4) | Integer 1–10. Absent or invalid means 3 |
+| `watchEventsSeen` | Watch events (runtime 1.0.4) | `string[]`, ids of watch events already reported as telemetry. Last 200. Old code ignores it |
+| `subscriptionsShowAutoDownload` | Auto-download indicator (runtime 1.0.4) | `'true'`/`'false'`. Absent means on. Old code ignores it |
 
 ---
 
 ## 6. Change log
 
 Newest first. Add an entry for every change to stored data, including the result of the audit.
+
+### 2026-11-29 — Expo SDK 58, runtime 1.0.4 to 1.0.5 (`keith/next-native-release`)
+
+No stored key or shape changed. `version` goes from 1.0.4 to 1.0.5 because the native code
+changed: Expo SDK 57 to 58 and React Native 0.86 to 0.88. JS for SDK 58 must never reach a
+1.0.4 binary as an OTA update, and JS for SDK 57 must never reach a 1.0.5 binary. Ship it in a
+store build. The Data Layer contract did not change, so the watch app needs no new build.
+
+### 2026-11-27 — default watch storage limit 1.5 GB to 2 GB (`keith/next-native-release`)
+
+No stored key or shape changed. `DefaultWatchLimitBytes` applies only when
+`watchStorageLimitBytes` is absent. A stored value is not touched. An older bundle on the same
+data uses 1.5 GB again for a user who never set a value, which is safe in both directions.
+
+### 2026-11-25 — watch events reported as telemetry (`keith/next-native-release`)
+
+Additive. New key `watchEventsSeen`. No existing key or type changed. The native module
+gains one event and one function, which ship in the 1.0.4 binary. JS on an older binary
+does not call the function.
+
+### 2026-11-25 — drag to reorder subscriptions (`keith/next-native-release`)
+
+Additive. No new key, and no change of shape.
+
+- `reorderSubscriptions` writes the `subscriptions` array in a new order. The order of that
+  array is the "Manual" sort. Older code reads the same array and shows it in that order.
+- `subscriptionsSortMode` still stores `unsorted` for the manual order. Only the menu label
+  changed, from "Unsorted" to "Manual".
+- New dependency `react-native-sortables`. It is JavaScript only. It uses
+  `react-native-reanimated` and `react-native-gesture-handler`, which the 1.0.4 binary
+  already contains.
+
+### 2026-11-25 — auto-download indicator on the subscriptions tab (`keith/next-native-release`)
+
+Additive. Ships with the 1.0.4 runtime change below.
+
+- New key `subscriptionsShowAutoDownload`. It holds the "Auto-download indicator" choice in
+  the view options menu. No existing key or type changed.
+
+### 2026-11-08 — background auto-download and pruning (`keith/next-native-release`)
+
+The stored-data change is additive, but this release **changes the native runtime**:
+`version` goes from 1.0.3 to 1.0.4. The reason is native code, not data. The JS imports
+`expo-background-task` and `expo-task-manager`, which a 1.0.3 binary does not contain, so
+this JS must never reach a 1.0.3 binary as an OTA update. Ship it in a store build.
+
+- New keys `autoDownloadedEpisodes`, `autoPrunePhone`, `autoPruneWatch`,
+  `autoPruneKeepCount`. No existing key or type changed.
+- `removeFromDownloads` and `removeFromWatchList` now also drop the episode's mark. A mark
+  left behind is harmless: pruning drops marks whose episode is no longer present before it
+  decides anything.
+- A background run writes `downloads`, `watchList`, `episodes:<podcastId>`,
+  `feedMeta:<podcastId>` and `autoDownload:<podcastId>` through the existing functions, in
+  the existing shapes.
+- The app entry moved from `expo-router/entry` to `apps/mobile/index.ts`, which defines the
+  background task and then loads `expo-router/entry`.
 
 ### 2026-09-26 — auto-download (`keith/auto-download`)
 

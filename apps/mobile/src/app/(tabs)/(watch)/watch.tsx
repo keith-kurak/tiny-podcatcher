@@ -1,9 +1,16 @@
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import { ObserveInteractiveMarker } from 'expo-observe';
 import { SymbolView } from 'expo-symbols';
-import { Stack, useRouter } from 'expo-router';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Stack, useFocusEffect, useRouter } from 'expo-router';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  AppState,
+  Platform,
+  Pressable,
+  StyleSheet,
+  View,
+} from 'react-native';
 
 import { Image } from '@/components/image';
 import { formatTimeLeft, PlayedMarker } from '@/components/played-marker';
@@ -166,6 +173,9 @@ const WatchRow = memo(function WatchRow({
   );
 });
 
+/** How often the Watch tab checks for a connected watch while it is in view. */
+const CONNECTION_POLL_MS = 3000;
+
 export default function WatchScreen() {
   const theme = useTheme();
   const statusColors = useStatusColors();
@@ -231,9 +241,25 @@ export default function WatchScreen() {
       .catch(() => setConnected(false));
   }, []);
 
-  useEffect(() => {
-    checkConnection();
-  }, [checkConnection]);
+  // The Data Layer has no "node connected" event that this module exposes, and a tab
+  // screen stays mounted, so one check at mount showed a stale answer until the app
+  // restarted. Check while the tab is in view: on focus, on return to the foreground,
+  // and on a timer. The call is local to Play services and does not use the radio.
+  useFocusEffect(
+    useCallback(() => {
+      checkConnection();
+      const timer = setInterval(() => {
+        if (AppState.currentState === 'active') checkConnection();
+      }, CONNECTION_POLL_MS);
+      const appState = AppState.addEventListener('change', (state) => {
+        if (state === 'active') checkConnection();
+      });
+      return () => {
+        clearInterval(timer);
+        appState.remove();
+      };
+    }, [checkConnection]),
+  );
 
   const handleRefresh = useCallback(async () => {
     if (isSyncing) return;

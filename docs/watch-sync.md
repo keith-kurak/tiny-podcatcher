@@ -58,11 +58,12 @@ A change to one without the others breaks sync **silently** — no compile error
 
 | Path | Payload | Direction |
 |---|---|---|
-| `/podcatch/subscriptions` | `{ items, updatedAt }` | phone → watch |
+| `/podcatch/subscriptions` | `{ items, updatedAt }`; `items` is `[{ id, title }]` in the phone's Manual order | phone → watch |
 | `/podcatch/watch-episodes` | `{ items, updatedAt }` | phone → watch |
 | `/podcatch/settings` | `{ items, updatedAt }` | phone → watch |
 | `/podcatch/playback-progress/phone` | `{ items, updatedAt }` | phone → watch |
 | `/podcatch/playback-progress/watch` | `{ items, updatedAt }` | **watch → phone** |
+| `/podcatch/watch-events` | `{ items, updatedAt }` | **watch → phone** (API 1.2.0) |
 
 `items` is a JSON **string** under the DataMap key `items`. `updatedAt` is a long under `updatedAt`.
 
@@ -120,7 +121,8 @@ It is internal bookkeeping. Nothing is sent over the wire, and neither side refu
 on a mismatch. It answers one question after the fact: which phone builds and which watch
 builds can be mixed.
 
-**Current version: 1.0.0** — the contract as documented in this section on 2026-09-11. It is
+**Current version: 1.1.0** — 1.0.0 plus the optional `podcastArtworkUrl` episode field
+(2026-11-08). 1.0.0 is the contract as documented in this section on 2026-09-11. It is
 the baseline. It says nothing about builds that shipped before it.
 
 #### When to bump
@@ -184,8 +186,13 @@ change stays MINOR; break one and it is MAJOR, which means shipping both sides a
 `useWatchListMutations.triggerSync()` in `apps/mobile/src/lib/queries.ts` builds the payload. For every entry in the stored watch list it emits:
 
 ```
-guid, title, podcastTitle, podcastId, audioUrl, duration, pubDate, artworkUrl
+guid, title, podcastTitle, podcastId, audioUrl, duration, pubDate, artworkUrl, podcastArtworkUrl
 ```
+
+`podcastArtworkUrl` (added in 1.1.0) is the podcast's own artwork. `artworkUrl` is the
+episode's artwork when the feed has one, else the same podcast artwork. The watch shows
+the podcast artwork until it has cached the episode's. It is optional on the watch: a phone
+older than 1.1.0 does not send it, and the watch then reads it as empty.
 
 Episodes whose cached episode record cannot be found are skipped. The payload carries **no download state** — the watch owns that.
 
@@ -199,8 +206,18 @@ It uses the same path as `WatchToggle` — `addToWatchList()`, then `publishWatc
 payload, the DataItem, and the watch side are unchanged. One publish covers a whole batch of
 podcasts.
 
-It runs on app start, on each return to the foreground, and after any feed fetch. It is phone-only
-and needs the phone app open; the watch knows nothing about it.
+It runs on app start, on each return to the foreground, after any feed fetch, and in a
+background task with the phone app closed (see below). It is phone-only; the watch knows
+nothing about it.
+
+**Background run.** `apps/mobile/src/lib/background-refresh.ts` defines an
+`expo-background-task` task. Android runs it through WorkManager, about once an hour at
+most and only with a network, while any podcast has auto-download on for either
+destination. Each run fetches the stale feeds of those podcasts, applies the rule below,
+prunes, and publishes the watch list once if it changed. A publish from a background run is
+the same `syncWatchEpisodes` DataItem write as a foreground one, so the watch receives it
+through `DataLayerListenerService` and starts its own download worker, exactly as it does
+for a manual add.
 
 - **Wi-Fi.** It adds the episode whatever the network, exactly as a manual add does. The watch
   applies its own Wi-Fi-only rule when it downloads.
@@ -211,6 +228,32 @@ and needs the phone app open; the watch knows nothing about it.
   check — the phone drops it from the list when the removal arrives, and the next check would see
   it missing. The tombstone would not help: pruning it on that same list arrival is what lets a
   deliberate re-add work.
+
+### Auto-download prunes what it added
+
+Auto-download adds one episode per podcast each time a new one is published, so it also
+removes old ones. The phone records each episode auto-download added, per destination
+(`autoDownloadedEpisodes` in phone storage). Pruning keeps the newest N of those per podcast,
+by publish date, and removes the rest. N is one global setting, 3 by default. Each
+destination has its own on/off switch, both on by default.
+
+- **Only auto-downloaded episodes.** An episode added by hand is never marked. A mark is
+  dropped when its episode leaves the list, so an episode removed and then added again by
+  hand is not pruned either.
+- **Watch removal is an ordinary list change.** Pruning calls `removeFromWatchList()` and
+  publishes the list. The watch then deletes the file, as for any episode the phone drops.
+  It is not a watch-side removal, so it writes no tombstone. **No contract change.**
+- **The phone cannot see watch playback.** A pruned watch episode is removed even if it is
+  half played on the watch. It is always one older than the N newest auto-downloads of that
+  podcast.
+- On the phone, only finished downloads count toward N, and the episode loaded in the
+  player is never removed.
+- **An episode that left the feed counts as the oldest.** The phone caches only what the
+  last feed fetch returned, so an episode a feed has dropped has no publish date. Some feeds
+  keep only their last few episodes (hourly news). Such an episode sorts before every
+  episode still in the feed. Among episodes with the same rank, the one added to the list
+  later is the newer one. An episode that is in the feed but has no usable date sorts as the
+  newest, so it is kept.
 
 ### The phone caps what it will queue
 
@@ -249,9 +292,10 @@ Three entry points call `SyncedWatchEpisodes.update(json)`:
 
 - **`localPath`** — keeps the previous value, else probes disk for `<filesDir>/episodes/<guid>.mp3`
 - **`artworkPath`** — keeps the previous value, else probes disk for the hashed artwork filename
+- **`podcastArtworkPath`** — the same, for `podcastArtworkUrl`. Often the same file as `artworkPath`
 - **`downloadProgress`** — `100` if a local file exists, else the previous value, else `0`
 - **`error`** — **not carried over.** Always resets to `false`
-- **Removed episodes** — their audio file, their artwork (if unshared), and their `PlaybackState` entry are all deleted
+- **Removed episodes** — their audio file, their artwork and podcast artwork (if no kept episode uses them), and their `PlaybackState` entry are all deleted
 - **Tombstoned episodes** — skipped entirely, however the phone lists them (see below)
 
 ### Removal is owned by the watch
@@ -291,13 +335,13 @@ indefinitely. They are small, and the alternative is resurrecting episodes the u
 
 | State | Where | Persisted? |
 |---|---|---|
-| Subscription list | `SyncedSubscriptions` | **No** — memory only |
+| Subscription list (order of podcast ids) | `SharedPreferences("subscriptions")` via `SyncedSubscriptions` | Yes |
 | Watch episode list | `SharedPreferences("watch-episodes")` via `SyncedWatchEpisodes` | Yes |
 | Pending removals | same, under `removedGuids` | Yes |
 | Download progress | same | Yes, throttled to every 5% |
 | Download error flag | same | Yes |
 | Downloaded audio | `<filesDir>/episodes/<guid>.mp3` | Yes, on disk |
-| Cached artwork | `<filesDir>/episodes/artwork/<hash>.img` | Yes, on disk |
+| Cached artwork | `<filesDir>/episodes/artwork/<hash>.img`, at most 480 px on its longest side | Yes, on disk |
 | Playback position | `SharedPreferences("playback")` via `PlaybackState` | Yes, with an `updatedAt:` per guid — see [Playback progress sync](#7-playback-progress-sync) |
 
 Wear OS kills app processes aggressively, and WorkManager will start a fresh process to run
@@ -327,8 +371,8 @@ Distinguishes "the watch has nothing queued" from "this process has no idea what
 Both look like an empty `episodes` list but mean very different things. `EpisodeDownloadWorker`
 uses it to decide between `Result.success()` and `Result.failure()`.
 
-`SyncedSubscriptions` is still memory-only. It feeds a browse UI rather than the download
-pipeline, so losing it is cosmetic.
+`SyncedSubscriptions` is persisted. It holds the phone's subscription order for the
+`Manual (from phone)` list sort, and has no part in the download pipeline.
 
 ---
 
@@ -434,7 +478,9 @@ this change it did download, just unusably slowly.
    breaker means: report `halted`, return `failure()`, run nothing
 5. Acquires a high-bandwidth network (see above), or returns early when only the Bluetooth
    proxy is available
-6. Calls `downloadArtwork()` — caches every missing artwork image; failures are logged and skipped
+6. Calls `downloadArtwork()` — caches every missing artwork image, podcast artwork first;
+   failures are logged and skipped. Each file is scaled down by `ArtworkScaler` to at most
+   480 px on its longest side before it is stored
 7. Loops: takes the **first** episode where `localPath == null && !error && audioUrl.isNotBlank()`
 8. Checks the free-space floor (see below) before and during each episode
 9. Resumes from `<guid>.mp3.tmp` if one exists (see below), else starts fresh
@@ -898,6 +944,41 @@ scroll position, and the list keeps that position — so on a round screen showi
 three rows the whole change happens off-screen and reads as nothing having happened.
 Reported from the field the day it landed.
 
+### List order — watch only
+
+The episode list has a gear button as its last item. It opens `ListSettingsScreen`, which
+sets the order of the list. `SharedPreferences("episode-list")` via `EpisodeListSort`.
+
+| Option | Order |
+|---|---|
+| `Download order` (default) | The order the phone sent |
+| `Latest episode first` | Newest `pubDate` first |
+| `Manual (from phone)` | Grouped by podcast, in the order of the phone's Subscriptions tab |
+
+- **The choice does not cross the Data Layer.** The phone does not know it.
+- **`Manual (from phone)` reads `/podcatch/subscriptions`.** The phone publishes
+  `[{ id, title }]` in its stored subscription order (`publishSubscriptionOrder`): at
+  launch, when the Subscriptions tab gets focus, and after a reorder or an unsubscribe on
+  that tab. An unchanged list is not sent again. The watch ranks each episode by the
+  position of its `podcastId`. Episodes of one podcast keep the order the phone sent. A
+  podcast that is not in the list goes last.
+- **A phone that sends no order** (a build before this one) leaves the list empty. The
+  option then gives the download order. No error, and no version check.
+- The phone's own sort choice ("Manual" or "Latest episode") is not sent. The watch always
+  gets the stored order, which is the Manual order.
+- **Display only.** The stored list, the order the worker downloads in, and the Up Next
+  queue do not change.
+- **Up Next stays on top, in queue order.** The sort applies to the episodes below it.
+- `pubDate` is the feed's own text. `EpisodeListSort.parsePubDate` reads RFC 822 and
+  ISO 8601 dates. An episode with no usable date goes last. Episodes with the same date keep
+  the order the phone sent.
+
+### Long-press menu
+
+The menu is a `ScalingLazyColumn` in a `Dialog`, not a Wear `Alert`. `Alert` does not
+centre its first and last items. On a round screen the title and the last chip stopped
+against the bezel, cut off, and could not scroll into view.
+
 ### Auto-advance
 
 `Player.STATE_ENDED` in `PlaybackService.playNextFromQueue` starts the next queued episode
@@ -907,6 +988,45 @@ next" until it becomes "now playing".
 It **skips** a queued episode with no `localPath` rather than stopping at it, and leaves it
 queued. A finished episode restarts from zero and a part-listened one resumes, the same
 rule the player screen already used.
+
+### Watch events — telemetry through the phone
+
+The watch has no telemetry SDK. `WatchEventLog` keeps the 50 most recent events in
+`SharedPreferences("watch-events")` and publishes the whole log on `/podcatch/watch-events`
+each time it records one. The phone reports each event once to Expo Observe as
+`watch.<name>` (`lib/watch-events.ts`, `logWatchEvent` in `lib/observe.ts`).
+
+Payload: `items` is a JSON array of `{ id, name, at, attributes }`.
+
+- `id` is `<installId>:<sequence>`. The phone stores the ids it has reported in
+  `watchEventsSeen` (the last 200). The install id keeps a reinstalled watch, whose
+  sequence starts again, from being read as already seen.
+- `at` is epoch milliseconds on the watch. The phone adds `occurredAt` and `delaySeconds`,
+  because an event can arrive long after it happened.
+- `attributes` holds strings, numbers and booleans. **No personal data**: counts, reasons
+  and episode guids only. Never a title, a node name, or a URL.
+
+| Name | Recorded when | Attributes |
+|---|---|---|
+| `app.opened` | `MainActivity.onCreate` | `episodes` |
+| `download.run_crashed` | `DownloadRunGuard.beginRun` finds that the last run ended in a reboot. Once per crash | `consecutive`, `breakerTripped` |
+| `download.breaker_reset` | A user action clears a crash count above zero | `consecutive`, `wasTripped` |
+| `download.failed` | The worker marks an episode as failed | `episodeGuid`, `reason` (`network` or an exception class), `attempts` (network only) |
+| `download.out_of_space` | The out-of-space flag goes from off to on | — |
+| `list.sort_changed` | The list order is changed on the watch | `sort` |
+
+Rules that keep the two sides independent:
+
+- **The phone accepts a name it does not know.** It reports it with the name as the display
+  name. To add an event, add a constant and a `record` call on the watch. A phone release is
+  needed only for a better display name.
+- **The phone validates every field** and drops a bad entry. Native code passes the JSON
+  through without parsing it.
+- A DataItem, not a message: the events that matter most (a crash loop) happen while the
+  phone is not connected. The phone asks for the replicated item after it subscribes
+  (`requestWatchEvents`), as it does for playback progress.
+- `record` uses `commit` and never throws. The device can go down right after the events
+  this log exists for.
 
 ---
 
@@ -977,6 +1097,101 @@ duplication).
 ## 10. Change log
 
 Newest first. Add an entry whenever sync behavior changes.
+
+### 2026-11-27 — default watch storage limit 2 GB, sharper player backdrop
+
+No contract change, no version bump.
+
+- Phone: the default of the phone-side watch storage limit (**K20**) is 2 GB, up from 1.5 GB.
+  It applies only when the user has set no value. JS only.
+- Watch: the blur of the artwork behind the player is 4 dp, down from 16 dp. Watch build only.
+
+### 2026-11-25 — `Manual (from phone)` list sort, watch connection banner
+
+- **New watch sort option `Manual (from phone)`.** See [List order](#list-order--watch-only).
+  The phone now publishes `/podcatch/subscriptions`. The path and `syncSubscriptions` were
+  in the contract from the start, but no phone code called it. Each item now has `id` as
+  well as `title`. Additive: an older watch reads `title` only, and an older phone sends
+  nothing, which the watch treats as "no order". Phone side is JS only. Covered by the
+  1.2.0 bump below, which has not shipped.
+- `SyncedSubscriptions` is now persisted, and keeps the order of podcast ids.
+- **Phone: the "No watch connected" banner did not update.** The Watch tab checked
+  `getConnectedNodes` one time, at mount, and a tab screen stays mounted. It now checks on
+  focus, on return to the foreground, and every 3 s while the tab is in view. Phone only,
+  JS only.
+- Verified on the phone and Wear emulators: the watch stored the phone's order, the option
+  put the episodes of the podcast that is first on the phone above the others, and a
+  reorder on the phone changed the watch list with no action on the watch. The banner: with
+  the node query made to return no nodes, it changed to "No watch connected" and back
+  with no user action. Not verified: a real disconnect, which the emulator pairing did
+  not allow.
+
+### 2026-11-25 — watch events reported through the phone
+
+**Contract: MINOR, 1.1.0 → 1.2.0.** One new DataItem, `/podcatch/watch-events`, watch →
+phone, mirrored into all three contract files. A 1.1.0 phone ignores the path. A 1.1.0
+watch does not send it, and the phone then reports nothing. Either side can ship first.
+
+- **Watch.** New `WatchEventLog`, with events for a download run that ended in a reboot,
+  a breaker reset, a failed download, out of space, app open, and a sort change.
+- **Phone, native.** `WearDataLayerModule` has a new event `onWatchEvents` and a new
+  function `requestWatchEvents`. This needs a store build of the phone. JS that runs on an
+  older binary skips the request and receives no events.
+- **Phone, JS.** `useWatchEventReporting` in the root layout reports each new event to
+  Expo Observe. See [Watch events](#watch-events--telemetry-through-the-phone).
+
+Verified: both apps compile, and `reportWatchEvents` was run on the phone emulator with a
+sample payload. **Not exercised:** an event sent by a real watch build to a real phone
+build over the Data Layer, and the crash and out-of-space events on a device.
+
+### 2026-11-25 — watch list order, long-press menu no longer cut off
+
+**Contract: no change.** Watch only. Nothing crosses the Data Layer.
+
+- **Watch, list order.** A gear button at the end of the episode list opens the list
+  options. `Latest episode first` sorts the list by `pubDate`. `Download order` is the
+  default and is the order before this change. Up Next stays on top. See
+  [List order](#list-order--watch-only).
+- **Watch, long-press menu.** The title and the last chip were cut off by the round screen.
+  The menu is now an auto-centring list. See [Long-press menu](#long-press-menu).
+
+Verified on the Wear emulator (454 px round): the title and `Cancel` are fully visible, and
+`Latest episode first` put a 12pm episode above a 10am episode of the same day. Not
+exercised: the sort with an Up Next group present, and a feed with non-RFC 822 dates.
+
+### 2026-11-24 — pruning kept old episodes of a feed that drops them
+
+**Contract: no change.** Phone only.
+
+- **Phone, pruning.** An auto-downloaded episode that was no longer in the cached feed had
+  no publish date, and pruning sorted it as the newest. For a feed that keeps only its last
+  few episodes, pruning then removed the episode that had just arrived, from the phone and
+  from the watch list, and kept the old ones. `handledGuid` was already set, so the episode
+  was not added again. Such an episode now sorts as the oldest. See
+  [Auto-download prunes what it added](#auto-download-prunes-what-it-added).
+
+### 2026-11-08 — background auto-download, pruning, podcast artwork fallback
+
+**Contract: MINOR, 1.0.0 → 1.1.0.** One new optional field in the watch episode payload,
+`podcastArtworkUrl`. A 1.0.0 watch ignores it. A 1.1.0 watch reads it as empty from a 1.0.0
+phone and behaves as before. Either side can ship first.
+
+- **Phone, background run.** Auto-download now also runs in an `expo-background-task` task,
+  so new episodes reach the phone and the watch with the phone app closed. See
+  [Auto-download adds to the list too](#auto-download-adds-to-the-list-too). It uses the
+  existing publish path. No contract change.
+- **Phone, pruning.** New [Auto-download prunes what it added](#auto-download-prunes-what-it-added).
+  It removes from the watch list through the existing path. No contract change.
+- **Watch, artwork.** `WatchEpisode` gains `podcastArtworkUrl` and `podcastArtworkPath`. The list
+  row draws the podcast artwork under the episode artwork, so the row is never blank while
+  the episode artwork downloads, and the row keeps its artwork slot when there is none. The
+  worker caches podcast artwork first.
+- **Watch, artwork size.** `ArtworkScaler` stores artwork at most 480 px on its longest side.
+  Feed artwork is often 3000 px and several MB, and decoding it for a 36 dp slot is what made
+  the list's artwork appear late. Files cached by an older build are scaled down when the app
+  opens and when the worker runs.
+- **Watch, player.** The player screen draws the episode artwork behind the controls at 25%
+  opacity, blurred.
 
 ### 2026-09-26 — auto-download to the watch
 

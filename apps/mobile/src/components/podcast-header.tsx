@@ -12,8 +12,7 @@ import {
   StyleSheet,
   View,
   type LayoutChangeEvent,
-  type NativeSyntheticEvent,
-  type TextLayoutEventData,
+  type TextLayoutEvent,
 } from 'react-native';
 
 import { Image } from '@/components/image';
@@ -108,7 +107,7 @@ export function PodcastHeader({ podcast, onTitleLayout }: PodcastHeaderProps) {
             aria-hidden
             accessibilityElementsHidden
             importantForAccessibility="no-hide-descendants"
-            onTextLayout={(event: NativeSyntheticEvent<TextLayoutEventData>) =>
+            onTextLayout={(event: TextLayoutEvent) =>
               setFullLineCount(event.nativeEvent.lines.length)
             }>
             {description}
