@@ -1,5 +1,6 @@
 package dev.podcatch.app.presentation
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,6 +15,7 @@ import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.Icon
+import androidx.wear.compose.material.PositionIndicator
 import androidx.wear.compose.material.Text
 
 /** 0.5x to 2.0x in 0.1 steps. Generated so the values match saved speeds exactly. */
@@ -31,32 +33,38 @@ fun SpeedScreen(
         ?: SPEED_OPTIONS.indexOf(1.0f)
     val listState = rememberScalingLazyListState(initialCenterItemIndex = selectedIndex)
 
-    ScalingLazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 32.dp, start = 8.dp, end = 8.dp),
-    ) {
-        items(SPEED_OPTIONS) { speed ->
-            val label = "%.1fx".format(speed)
-            Chip(
-                onClick = {
-                    onSpeedSelected(speed)
-                    onBack()
-                },
-                label = { Text(label) },
-                icon = if (speed == currentSpeed) {
-                    {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = "Selected",
-                        )
-                    }
-                } else {
-                    null
-                },
-                colors = ChipDefaults.secondaryChipColors(),
-                modifier = Modifier.fillMaxWidth(),
-            )
+    // Wear quality guidelines require a visible scroll bar on every scrollable screen.
+    // The app Scaffold's indicator is bound to the episode list only, so this screen
+    // draws its own.
+    Box(modifier = Modifier.fillMaxSize()) {
+        ScalingLazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 32.dp, start = 8.dp, end = 8.dp),
+        ) {
+            items(SPEED_OPTIONS) { speed ->
+                val label = "%.1fx".format(speed)
+                Chip(
+                    onClick = {
+                        onSpeedSelected(speed)
+                        onBack()
+                    },
+                    label = { Text(label) },
+                    icon = if (speed == currentSpeed) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected",
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    colors = ChipDefaults.secondaryChipColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
+        PositionIndicator(scalingLazyListState = listState)
     }
 }
