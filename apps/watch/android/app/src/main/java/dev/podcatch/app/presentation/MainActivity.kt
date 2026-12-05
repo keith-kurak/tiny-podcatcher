@@ -290,87 +290,95 @@ private fun EpisodeActionsDialog(
         // on a round screen the title and the last chip stopped against the bezel, cut
         // off, with no way to scroll them into view. The default auto-centring of
         // `ScalingLazyColumn` lets every item reach the middle of the screen.
-        ScalingLazyColumn(
+        // Opens on the status line, with the title above it and the first action below.
+        val listState = rememberScalingLazyListState(initialCenterItemIndex = 1)
+        // Draws its own scroll bar: the app Scaffold's indicator follows the episode list
+        // only, and the Wear quality guidelines require one on every scrollable screen.
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colors.background),
-            // Opens on the status line, with the title above it and the first action below.
-            state = rememberScalingLazyListState(initialCenterItemIndex = 1),
-            contentPadding = PaddingValues(horizontal = 8.dp),
         ) {
-            item {
-                Text(
-                    text = episode?.title.orEmpty(),
-                    style = MaterialTheme.typography.title3,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    // The screen is narrowest where the title sits.
-                    modifier = Modifier.fillMaxWidth(0.8f),
-                )
-            }
-            item {
-                Text(
-                    text = when {
-                        episode?.error == true -> "Download failed"
-                        isDownloaded -> "On this watch"
-                        else -> "Not downloaded yet"
-                    },
-                    style = MaterialTheme.typography.caption2,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
-            }
-            if (!isDownloaded) {
+            ScalingLazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                state = listState,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+            ) {
                 item {
-                    Chip(
-                        label = { Text("Retry download") },
-                        onClick = onRetry,
-                        colors = ChipDefaults.primaryChipColors(),
-                        modifier = Modifier.fillMaxWidth(),
+                    Text(
+                        text = episode?.title.orEmpty(),
+                        style = MaterialTheme.typography.title3,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        // The screen is narrowest where the title sits.
+                        modifier = Modifier.fillMaxWidth(0.8f),
                     )
                 }
-            }
-            // Only for something already on the watch. Queuing an episode that has not
-            // downloaded would promise a playback this watch cannot deliver.
-            //
-            // A full queue shows a disabled chip saying so, rather than hiding the
-            // option — an action that silently vanishes reads as a bug.
-            if (isDownloaded) {
                 item {
-                    Chip(
-                        label = {
-                            Text(
-                                when {
-                                    queued -> "Remove from Up Next"
-                                    queueFull -> "Up Next is full"
-                                    else -> "Add to Up Next"
-                                },
-                            )
+                    Text(
+                        text = when {
+                            episode?.error == true -> "Download failed"
+                            isDownloaded -> "On this watch"
+                            else -> "Not downloaded yet"
                         },
-                        onClick = onToggleUpNext,
-                        enabled = queued || !queueFull,
-                        colors = ChipDefaults.primaryChipColors(),
+                        style = MaterialTheme.typography.caption2,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
+                if (!isDownloaded) {
+                    item {
+                        Chip(
+                            label = { Text("Retry download") },
+                            onClick = onRetry,
+                            colors = ChipDefaults.primaryChipColors(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                // Only for something already on the watch. Queuing an episode that has not
+                // downloaded would promise a playback this watch cannot deliver.
+                //
+                // A full queue shows a disabled chip saying so, rather than hiding the
+                // option — an action that silently vanishes reads as a bug.
+                if (isDownloaded) {
+                    item {
+                        Chip(
+                            label = {
+                                Text(
+                                    when {
+                                        queued -> "Remove from Up Next"
+                                        queueFull -> "Up Next is full"
+                                        else -> "Add to Up Next"
+                                    },
+                                )
+                            },
+                            onClick = onToggleUpNext,
+                            enabled = queued || !queueFull,
+                            colors = ChipDefaults.primaryChipColors(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                item {
+                    Chip(
+                        label = { Text("Remove from watch") },
+                        onClick = onRemove,
+                        colors = ChipDefaults.secondaryChipColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                item {
+                    Chip(
+                        label = { Text("Cancel") },
+                        onClick = onDismiss,
+                        colors = ChipDefaults.secondaryChipColors(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
-            item {
-                Chip(
-                    label = { Text("Remove from watch") },
-                    onClick = onRemove,
-                    colors = ChipDefaults.secondaryChipColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            item {
-                Chip(
-                    label = { Text("Cancel") },
-                    onClick = onDismiss,
-                    colors = ChipDefaults.secondaryChipColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+            PositionIndicator(scalingLazyListState = listState)
         }
     }
 }
@@ -455,8 +463,10 @@ fun PodcatchApp() {
             val isAmbient = ambientState is AmbientState.Ambient
             Scaffold(
                 timeText = { if (!isAmbient) TimeText() },
-                // Auto-hides when the list is idle, so it costs nothing on the player
-                // and speed screens even though it is bound to the episode list.
+                // Bound to the episode list only. It auto-hides when that list is idle,
+                // so it costs nothing on other screens. Every other scrollable screen
+                // (speed, list settings, the episode actions dialog) draws its own
+                // PositionIndicator, which the Wear quality guidelines require.
                 positionIndicator = {
                     if (!isAmbient) PositionIndicator(scalingLazyListState = episodeListState)
                 },
