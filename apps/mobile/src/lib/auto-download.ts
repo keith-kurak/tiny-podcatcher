@@ -199,11 +199,17 @@ export function useSetAutoDownload() {
   return useCallback(
     (podcastId: string, dest: AutoDownloadDestination, enabled: boolean) => {
       const state = getAutoDownloadState(podcastId);
-      setAutoDownloadState(podcastId, { ...state, [dest]: { enabled } });
-      queryClient.invalidateQueries({ queryKey: autoDownloadQueryKey(podcastId) });
-      if (enabled) check([podcastId]);
-      // The background task runs only while some podcast needs it.
-      void syncBackgroundRefreshRegistration();
+      const next = { ...state, [dest]: { enabled } };
+      setAutoDownloadState(podcastId, next);
+      // Show the new state now. An invalidate alone repaints only after the check below,
+      // which can queue a download and publish the watch list.
+      queryClient.setQueryData(autoDownloadQueryKey(podcastId), next);
+      // Next tick, so the button repaints before the check runs.
+      setTimeout(() => {
+        if (enabled) check([podcastId]);
+        // The background task runs only while some podcast needs it.
+        void syncBackgroundRefreshRegistration();
+      }, 0);
     },
     [queryClient, check],
   );

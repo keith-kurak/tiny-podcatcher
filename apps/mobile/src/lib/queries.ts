@@ -166,7 +166,11 @@ export function useDownloadMutations() {
       audioUrl: string;
     }) => {
       addToDownloads(podcastId, episodeGuid);
-      startDownload(audioUrl, podcastId, episodeGuid);
+      // Show the queued state now. The download itself first awaits a network check,
+      // so its own status update can arrive noticeably later.
+      queryClient.setQueryData(['downloads', 'check', episodeGuid], getDownloadItem(episodeGuid) ?? null);
+      // Next tick, so the button repaints before the download setup runs.
+      setTimeout(() => startDownload(audioUrl, podcastId, episodeGuid), 0);
       return Promise.resolve();
     },
     onSuccess: () => {
@@ -178,6 +182,7 @@ export function useDownloadMutations() {
     mutationFn: ({ episodeGuid }: { episodeGuid: string }) => {
       cancelDownload(episodeGuid);
       removeFromDownloads(episodeGuid);
+      queryClient.setQueryData(['downloads', 'check', episodeGuid], null);
       return Promise.resolve();
     },
     onSuccess: () => {
@@ -281,26 +286,32 @@ export function useWatchListMutations() {
   const queryClient = useQueryClient();
 
   const triggerSync = publishWatchList;
+  // `publishWatchList` reads and parses every queued episode's feed from storage on the
+  // JS thread. Run it on the next tick, so the button repaints first.
+  const deferSync = () => setTimeout(publishWatchList, 0);
 
   const add = useMutation({
     mutationFn: ({ podcastId, episodeGuid }: { podcastId: string; episodeGuid: string }) => {
       addToWatchList(podcastId, episodeGuid);
+      // Show the new state now, before the refetch below completes.
+      queryClient.setQueryData(['watchList', 'check', episodeGuid], true);
       return Promise.resolve();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['watchList'] });
-      triggerSync();
+      deferSync();
     },
   });
 
   const remove = useMutation({
     mutationFn: ({ episodeGuid }: { episodeGuid: string }) => {
       removeFromWatchList(episodeGuid);
+      queryClient.setQueryData(['watchList', 'check', episodeGuid], false);
       return Promise.resolve();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['watchList'] });
-      triggerSync();
+      deferSync();
     },
   });
 
