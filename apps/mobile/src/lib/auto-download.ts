@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect } from 'react';
 import { AppState } from 'react-native';
 
+import { afterNextPaint } from './after-paint';
 import { pruneAutoDownloads } from './auto-prune';
 import { syncBackgroundRefreshRegistration } from './background-task-registration';
 import { useDownloadContext } from './download-context';
@@ -204,12 +205,11 @@ export function useSetAutoDownload() {
       // Show the new state now. An invalidate alone repaints only after the check below,
       // which can queue a download and publish the watch list.
       queryClient.setQueryData(autoDownloadQueryKey(podcastId), next);
-      // Next tick, so the button repaints before the check runs.
-      setTimeout(() => {
+      afterNextPaint(() => {
         if (enabled) check([podcastId]);
         // The background task runs only while some podcast needs it.
         void syncBackgroundRefreshRegistration();
-      }, 0);
+      });
     },
     [queryClient, check],
   );

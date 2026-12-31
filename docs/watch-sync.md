@@ -196,7 +196,8 @@ older than 1.1.0 does not send it, and the watch then reads it as empty.
 
 Episodes whose cached episode record cannot be found are skipped. The payload carries **no download state** — the watch owns that.
 
-`triggerSync()` fires on every watch-list add and remove.
+`triggerSync()` fires on every watch-list add and remove. A single add or remove publishes one
+frame later (`afterNextPaint`), so that the button repaints first.
 
 ### Auto-download adds to the list too
 
@@ -1097,6 +1098,15 @@ duplication).
 ## 10. Change log
 
 Newest first. Add an entry whenever sync behavior changes.
+
+### 2026-12-31 — phone: watch button responds at once
+
+No contract change, no version bump. JS only.
+
+- `WatchToggle` shows the queued state before it checks the storage limit, and the watch list
+  publishes one frame after an add or remove. The payload and the triggers are the same.
+- `getCachedEpisodes()` keeps parsed feeds in memory. The limit check and `publishWatchList()`
+  parsed the whole feed once per queued episode, which froze the UI when the queue was long.
 
 ### 2026-11-27 — default watch storage limit 2 GB, sharper player backdrop
 

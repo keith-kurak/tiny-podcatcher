@@ -9,6 +9,7 @@ import { useCallback } from 'react';
 
 import { syncWatchEpisodes } from '@/hooks/useWearDataLayer';
 
+import { afterNextPaint } from './after-paint';
 import { useDownloadContext } from './download-context';
 import { publishPlaybackProgress } from './playback-sync';
 import { fetchFeed } from './rss';
@@ -169,8 +170,7 @@ export function useDownloadMutations() {
       // Show the queued state now. The download itself first awaits a network check,
       // so its own status update can arrive noticeably later.
       queryClient.setQueryData(['downloads', 'check', episodeGuid], getDownloadItem(episodeGuid) ?? null);
-      // Next tick, so the button repaints before the download setup runs.
-      setTimeout(() => startDownload(audioUrl, podcastId, episodeGuid), 0);
+      afterNextPaint(() => startDownload(audioUrl, podcastId, episodeGuid));
       return Promise.resolve();
     },
     onSuccess: () => {
@@ -286,9 +286,8 @@ export function useWatchListMutations() {
   const queryClient = useQueryClient();
 
   const triggerSync = publishWatchList;
-  // `publishWatchList` reads and parses every queued episode's feed from storage on the
-  // JS thread. Run it on the next tick, so the button repaints first.
-  const deferSync = () => setTimeout(publishWatchList, 0);
+  // `publishWatchList` reads the feed of every queued episode on the JS thread.
+  const deferSync = () => afterNextPaint(publishWatchList);
 
   const add = useMutation({
     mutationFn: ({ podcastId, episodeGuid }: { podcastId: string; episodeGuid: string }) => {
