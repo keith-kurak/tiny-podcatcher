@@ -3,6 +3,7 @@ import { Alert, Pressable, StyleSheet, View } from 'react-native';
 
 import { BadgedIcon, type DestinationState } from '@/components/badged-icon';
 import { RemoveDialog } from '@/components/remove-dialog';
+import { afterNextPaint } from '@/lib/after-paint';
 import { formatBytes } from '@/lib/format';
 import { useIsOnWatchList, useWatchListMutations } from '@/lib/queries';
 import { getWatchLimitState } from '@/lib/storage';
@@ -18,14 +19,30 @@ export function WatchToggle({ podcastId, episodeGuid }: WatchToggleProps) {
   const { add, remove } = useWatchListMutations();
   const watchStatus = useWatchStatus(episodeGuid);
   const [showRemoveDialog, setShowRemoveDialog] = useState(false);
+  // Set from the tap until the episode is on the list, or refused. Holds the guid, not a
+  // boolean, because the episode list recycles rows: this state can outlive the episode.
+  const [addingGuid, setAddingGuid] = useState<string | null>(null);
+  const adding = addingGuid === episodeGuid;
 
   function handlePress() {
+    if (adding) return;
     if (onWatchList) {
       setShowRemoveDialog(true);
       return;
     }
+    // Show the queued state first. The limit check reads the feed of every queued episode.
+    setAddingGuid(episodeGuid);
+    afterNextPaint(addToQueue);
+  }
+
+  function doneAdding() {
+    setAddingGuid((guid) => (guid === episodeGuid ? null : guid));
+  }
+
+  function addToQueue() {
     const limit = getWatchLimitState();
     if (!limit.allowed) {
+      doneAdding();
       Alert.alert(
         'Watch storage limit reached',
         `Episodes queued for your watch use about ${formatBytes(limit.usedBytes)} of ` +
@@ -34,7 +51,7 @@ export function WatchToggle({ podcastId, episodeGuid }: WatchToggleProps) {
       );
       return;
     }
-    add.mutate({ podcastId, episodeGuid });
+    add.mutate({ podcastId, episodeGuid }, { onSettled: doneAdding });
   }
 
   // Queued but the watch has not reported yet — treat as pending rather than idle,
@@ -54,6 +71,8 @@ export function WatchToggle({ podcastId, episodeGuid }: WatchToggleProps) {
       default:
         state = 'pending';
     }
+  } else if (adding) {
+    state = 'pending';
   }
 
   return (

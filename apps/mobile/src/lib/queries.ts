@@ -9,6 +9,7 @@ import { useCallback } from 'react';
 
 import { syncWatchEpisodes } from '@/hooks/useWearDataLayer';
 
+import { afterNextPaint } from './after-paint';
 import { useDownloadContext } from './download-context';
 import { publishPlaybackProgress } from './playback-sync';
 import { fetchFeed } from './rss';
@@ -166,7 +167,10 @@ export function useDownloadMutations() {
       audioUrl: string;
     }) => {
       addToDownloads(podcastId, episodeGuid);
-      startDownload(audioUrl, podcastId, episodeGuid);
+      // Show the queued state now. The download itself first awaits a network check,
+      // so its own status update can arrive noticeably later.
+      queryClient.setQueryData(['downloads', 'check', episodeGuid], getDownloadItem(episodeGuid) ?? null);
+      afterNextPaint(() => startDownload(audioUrl, podcastId, episodeGuid));
       return Promise.resolve();
     },
     onSuccess: () => {
@@ -178,6 +182,7 @@ export function useDownloadMutations() {
     mutationFn: ({ episodeGuid }: { episodeGuid: string }) => {
       cancelDownload(episodeGuid);
       removeFromDownloads(episodeGuid);
+      queryClient.setQueryData(['downloads', 'check', episodeGuid], null);
       return Promise.resolve();
     },
     onSuccess: () => {
@@ -281,26 +286,31 @@ export function useWatchListMutations() {
   const queryClient = useQueryClient();
 
   const triggerSync = publishWatchList;
+  // `publishWatchList` reads the feed of every queued episode on the JS thread.
+  const deferSync = () => afterNextPaint(publishWatchList);
 
   const add = useMutation({
     mutationFn: ({ podcastId, episodeGuid }: { podcastId: string; episodeGuid: string }) => {
       addToWatchList(podcastId, episodeGuid);
+      // Show the new state now, before the refetch below completes.
+      queryClient.setQueryData(['watchList', 'check', episodeGuid], true);
       return Promise.resolve();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['watchList'] });
-      triggerSync();
+      deferSync();
     },
   });
 
   const remove = useMutation({
     mutationFn: ({ episodeGuid }: { episodeGuid: string }) => {
       removeFromWatchList(episodeGuid);
+      queryClient.setQueryData(['watchList', 'check', episodeGuid], false);
       return Promise.resolve();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['watchList'] });
-      triggerSync();
+      deferSync();
     },
   });
 

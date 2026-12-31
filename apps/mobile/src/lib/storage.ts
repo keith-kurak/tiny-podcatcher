@@ -92,10 +92,39 @@ export function removeSubscription(podcastId: string): void {
   Storage.removeItemSync(autoDownloadKey(podcastId));
 }
 
+/**
+ * Parsed episode lists, so that a loop over queued episodes parses each feed once and not
+ * once per episode. A large feed takes long enough to parse that the repeats froze the UI.
+ *
+ * `version` is the raw feed metadata, which `setCachedEpisodes` rewrites on every fetch.
+ * Comparing it with storage keeps an entry correct even if another JS runtime (the
+ * background task) wrote the feed.
+ */
+const parsedEpisodes = new Map<string, { version: string; episodes: Episode[] }>();
+/** Limits memory. Past this, the feed read longest ago is dropped and parsed again if needed. */
+const MAX_PARSED_FEEDS = 20;
+
+/** The returned list is shared between callers. Do not modify it. */
 export function getCachedEpisodes(podcastId: string): Episode[] | null {
+  const version = Storage.getItemSync(feedMetaKey(podcastId));
+  const hit = parsedEpisodes.get(podcastId);
+  parsedEpisodes.delete(podcastId);
+  if (hit && hit.version === version) {
+    parsedEpisodes.set(podcastId, hit);
+    return hit.episodes;
+  }
+
   const raw = Storage.getItemSync(episodesKey(podcastId));
   if (!raw) return null;
-  return JSON.parse(raw) as Episode[];
+  const episodes = JSON.parse(raw) as Episode[];
+  // No metadata means a cache from before that record existed: nothing to compare with.
+  if (version) {
+    parsedEpisodes.set(podcastId, { version, episodes });
+    if (parsedEpisodes.size > MAX_PARSED_FEEDS) {
+      parsedEpisodes.delete(parsedEpisodes.keys().next().value!);
+    }
+  }
+  return episodes;
 }
 
 export function setCachedEpisodes(
